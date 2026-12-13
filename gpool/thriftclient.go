@@ -2,6 +2,7 @@ package gpool
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"net"
@@ -25,6 +26,7 @@ type TConn[T any] struct {
 	TimeOut  int
 	Protocol int
 	TSock    *thrift.TSocket
+	TSSock   *thrift.TSSLSocket
 	Tft      thrift.TTransport
 	Tbt      *thrift.TBufferedTransport
 	Tbp      thrift.TProtocolFactory
@@ -38,47 +40,74 @@ func (tc *TConn[T]) GetThrfitClient() *T {
 	return tc.Client
 }
 
-func (tc *TConn[T]) Init(addr string, port int, timeout int) error {
+// init builds the transport for the connection. When tlsConf is nil a plain
+// TCP socket is used (historical behavior); otherwise a TLS socket is created,
+// which supports both one-way and mutual TLS depending on the supplied config.
+func (tc *TConn[T]) init(addr string, port int, timeout int, tlsConf *tls.Config) error {
 	tc.Addr = addr
 	tc.Port = port
 	tc.TimeOut = timeout
+	hostPort := fmt.Sprintf("%s:%d", addr, port)
+	ct := time.Duration(timeout) * time.Millisecond
 
 	if tc.Protocol == TH_PRO_FRAMED {
 		transportFactory := thrift.NewTFramedTransportFactory(thrift.NewTTransportFactory())
 		tc.Tbp = thrift.NewTBinaryProtocolFactoryDefault()
-		addr := fmt.Sprintf("%s:%d", tc.Addr, tc.Port)
-		//transport, _ := thrift.NewTSocketTimeout(addr, time.Duration(tc.TimeOut)*time.Second, time.Duration(tc.TimeOut)*time.Second)
-		transport, _ := thrift.NewTSocketTimeout(addr, time.Duration(tc.TimeOut)*time.Millisecond, time.Duration(tc.TimeOut)*time.Millisecond)
-		tc.Tft, _ = transportFactory.GetTransport(transport)
-		tc.TSock = transport
+		if tlsConf != nil {
+			sock, err := thrift.NewTSSLSocketTimeout(hostPort, tlsConf, ct, ct)
+			if err != nil {
+				return err
+			}
+			tc.TSSock = sock
+			tc.Tft, _ = transportFactory.GetTransport(sock)
+		} else {
+			sock, err := thrift.NewTSocketTimeout(hostPort, ct, ct)
+			if err != nil {
+				return err
+			}
+			tc.TSock = sock
+			tc.Tft, _ = transportFactory.GetTransport(sock)
+		}
 	} else if tc.Protocol == TH_PRO_BUFFER {
-		addr := fmt.Sprintf("%s:%d", tc.Addr, tc.Port)
-		socket, _ := thrift.NewTSocketTimeout(addr, time.Duration(tc.TimeOut)*time.Millisecond, time.Duration(tc.TimeOut)*time.Millisecond)
-		tc.Tbt = thrift.NewTBufferedTransport(socket, 8192)
 		tc.Tbp = thrift.NewTBinaryProtocolFactoryDefault()
-		tc.TSock = socket
+		if tlsConf != nil {
+			sock, err := thrift.NewTSSLSocketTimeout(hostPort, tlsConf, ct, ct)
+			if err != nil {
+				return err
+			}
+			tc.TSSock = sock
+			tc.Tbt = thrift.NewTBufferedTransport(sock, 8192)
+		} else {
+			sock, err := thrift.NewTSocketTimeout(hostPort, ct, ct)
+			if err != nil {
+				return err
+			}
+			tc.TSock = sock
+			tc.Tbt = thrift.NewTBufferedTransport(sock, 8192)
+		}
 	}
 	return nil
 }
 
-func (tc *TConn[T]) InitThriftExt(addr string, port int, timeout int) error {
-	tc.Addr = addr
-	tc.Port = port
-	tc.TimeOut = timeout
+func (tc *TConn[T]) Init(addr string, port int, timeout int) error {
+	return tc.init(addr, port, timeout, nil)
+}
 
-	if tc.Protocol == TH_PRO_FRAMED {
-		transportFactory := thrift.NewTFramedTransportFactory(thrift.NewTTransportFactory())
-		tc.Tbp = thrift.NewTBinaryProtocolFactoryDefault()
-		addr := fmt.Sprintf("%s:%d", tc.Addr, tc.Port)
-		transport, _ := thrift.NewTSocketTimeout(addr, time.Duration(tc.TimeOut)*time.Millisecond, time.Duration(tc.TimeOut)*time.Millisecond)
-		tc.Tft, _ = transportFactory.GetTransport(transport)
-		tc.TSock = transport
-	} else if tc.Protocol == TH_PRO_BUFFER {
-		addr := fmt.Sprintf("%s:%d", tc.Addr, tc.Port)
-		socket, _ := thrift.NewTSocketTimeout(addr, time.Duration(tc.TimeOut)*time.Millisecond, time.Duration(tc.TimeOut)*time.Millisecond)
-		tc.Tbt = thrift.NewTBufferedTransport(socket, 8192)
-		tc.Tbp = thrift.NewTBinaryProtocolFactoryDefault()
-		tc.TSock = socket
+func (tc *TConn[T]) InitThriftExt(addr string, port int, timeout int) error {
+	if err := tc.init(addr, port, timeout, nil); err != nil {
+		return err
+	}
+	tc.Tbp = NewThriftExtProtocolClient(tc.Tbp)
+	return nil
+}
+
+func (tc *TConn[T]) InitTls(addr string, port int, timeout int, tlsConf *tls.Config) error {
+	return tc.init(addr, port, timeout, tlsConf)
+}
+
+func (tc *TConn[T]) InitThriftExtTls(addr string, port int, timeout int, tlsConf *tls.Config) error {
+	if err := tc.init(addr, port, timeout, tlsConf); err != nil {
+		return err
 	}
 	tc.Tbp = NewThriftExtProtocolClient(tc.Tbp)
 	return nil
@@ -102,8 +131,15 @@ func (tc *TConn[T]) Open() error {
 }
 
 func (tc *TConn[T]) SetTimeOut(ctx context.Context, timeout time.Duration) {
-	logger.Debug(ctx, "set thrift socket timeout", "socket", tc.TSock, "timeout", timeout)
-	tc.TSock.SetSocketTimeout(timeout)
+	if tc.TSSock != nil {
+		logger.Debug(ctx, "set thrift socket timeout", "socket", tc.TSSock, "timeout", timeout)
+		_ = tc.TSSock.SetSocketTimeout(timeout)
+		return
+	}
+	if tc.TSock != nil {
+		logger.Debug(ctx, "set thrift socket timeout", "socket", tc.TSock, "timeout", timeout)
+		_ = tc.TSock.SetSocketTimeout(timeout)
+	}
 }
 
 func (tc *TConn[T]) NewThClient(nc NewThriftClient[T]) {
@@ -183,6 +219,54 @@ func CreateThriftBufferConnThriftExt[T any](ctx context.Context, addr string, po
 	tc.Protocol = TH_PRO_BUFFER
 	tc.isOpen = false
 	tc.InitThriftExt(addr, port, timeout)
+	err = tc.Open()
+	c = tc
+	return c, err
+}
+
+func CreateThriftFramedConnTls[T any](ctx context.Context, addr string, port int, timeout int, tlsConf *tls.Config) (c Conn[T], err error) {
+	tc := &TConn[T]{}
+	tc.Protocol = TH_PRO_FRAMED
+	tc.isOpen = false
+	if err = tc.InitTls(addr, port, timeout, tlsConf); err != nil {
+		return nil, err
+	}
+	err = tc.Open()
+	c = tc
+	return c, err
+}
+
+func CreateThriftFramedConnThriftExtTls[T any](ctx context.Context, addr string, port int, timeout int, tlsConf *tls.Config) (c Conn[T], err error) {
+	tc := &TConn[T]{}
+	tc.Protocol = TH_PRO_FRAMED
+	tc.isOpen = false
+	if err = tc.InitThriftExtTls(addr, port, timeout, tlsConf); err != nil {
+		return nil, err
+	}
+	err = tc.Open()
+	c = tc
+	return c, err
+}
+
+func CreateThriftBufferConnTls[T any](ctx context.Context, addr string, port int, timeout int, tlsConf *tls.Config) (c Conn[T], err error) {
+	tc := &TConn[T]{}
+	tc.Protocol = TH_PRO_BUFFER
+	tc.isOpen = false
+	if err = tc.InitTls(addr, port, timeout, tlsConf); err != nil {
+		return nil, err
+	}
+	err = tc.Open()
+	c = tc
+	return c, err
+}
+
+func CreateThriftBufferConnThriftExtTls[T any](ctx context.Context, addr string, port int, timeout int, tlsConf *tls.Config) (c Conn[T], err error) {
+	tc := &TConn[T]{}
+	tc.Protocol = TH_PRO_BUFFER
+	tc.isOpen = false
+	if err = tc.InitThriftExtTls(addr, port, timeout, tlsConf); err != nil {
+		return nil, err
+	}
 	err = tc.Open()
 	c = tc
 	return c, err
