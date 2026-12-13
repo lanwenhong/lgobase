@@ -36,6 +36,7 @@ type GPoolConfig[T any] struct {
 	// MaxIdleConns as a hard limit.
 	PurgeRate  float64
 	Cfunc      CreateConn[T]
+	CfuncTls   CreateConnTls[T]
 	Nc         NewThriftClient[T]
 	Ping       PingSvr
 	PingTicker int64
@@ -203,8 +204,11 @@ func normalizeRPCPoolConfig[T any](conf *GPoolConfig[T]) ([]rpcPoolEndpoint, err
 	if conf == nil {
 		return nil, errors.New("RPC pool config is nil")
 	}
-	if conf.Cfunc == nil {
-		return nil, errors.New("RPC connection factory is nil")
+	if conf.Cfunc == nil && conf.CfuncTls == nil {
+		return nil, errors.New("RPC connection factory is nil (set Cfunc or CfuncTls)")
+	}
+	if conf.CfuncTls != nil && conf.TlsConf == nil {
+		return nil, errors.New("CfuncTls is set but TlsConf is nil")
 	}
 	if conf.MaxConns < 0 {
 		return nil, errors.New("RPC pool MaxConns must be positive")

@@ -2,6 +2,7 @@ package gpool
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -29,6 +30,11 @@ type Conn[T any] interface {
 }
 
 type CreateConn[T any] func(context.Context, string, int, int) (Conn[T], error)
+
+// CreateConnTls is the TLS variant of CreateConn. The *tls.Config may describe
+// one-way TLS (server-auth only) or mutual TLS; gpool passes it through opaquely,
+// so both modes are supported without further changes to the pool.
+type CreateConnTls[T any] func(context.Context, string, int, int, *tls.Config) (Conn[T], error)
 
 type poolConnState uint32
 
@@ -261,12 +267,22 @@ func (gp *Gpool[T]) getConnFromIdle(ctx context.Context) (*PoolConn[T], error) {
 	return pc, reterr
 }
 
+func (gp *Gpool[T]) createConn(ctx context.Context) (Conn[T], error) {
+	if gp.Gpconf != nil && gp.Gpconf.TlsConf != nil {
+		if gp.Gpconf.CfuncTls == nil {
+			return nil, errors.New("gpool: TlsConf is set but CfuncTls is nil")
+		}
+		return gp.Gpconf.CfuncTls(ctx, gp.Addr, gp.Port, gp.TimeOut, gp.Gpconf.TlsConf)
+	}
+	return gp.Cfunc(ctx, gp.Addr, gp.Port, gp.TimeOut)
+}
+
 func (gp *Gpool[T]) getConnFromNew(ctx context.Context) (*PoolConn[T], error) {
 	var err error
 	pc := new(PoolConn[T])
 	pc.gp = gp
 	pc.Ctime = time.Now().Unix()
-	pc.Gc, err = gp.Cfunc(ctx, gp.Addr, gp.Port, gp.TimeOut)
+	pc.Gc, err = gp.createConn(ctx)
 	if err == nil {
 		switch pc.Gc.(type) {
 		case *TConn[T]:

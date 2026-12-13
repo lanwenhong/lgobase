@@ -2,6 +2,7 @@ package gpool
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -92,6 +93,85 @@ func (rrps *RpcPoolRuleSelector[T]) AddSvr(ctx context.Context, conf *RpcServerC
 		PurgeRate:       conf.PurgeRate,
 		PingTicker:      conf.PingTicker,
 		Cfunc:           cfunc,
+		Nc:              nc,
+		Ping:            ping,
+	}
+	applyRPCPoolConfigDefaults(gpConf)
+	rps := &RpcPoolSelector[T]{}
+	if err := rps.RpcPoolInit(ctx, gpConf); err != nil {
+		return err
+	}
+	rItem := RuleItem{
+		Description: conf.Addr,
+		RuleWhen:    conf.Rule,
+		Salience:    conf.Salience,
+	}
+	setRet := fmt.Sprintf("R.Set('%s')", conf.Addr)
+	rItem.RuleThen = []string{
+		setRet,
+		`Complete()`,
+	}
+
+	rrps.mu.Lock()
+	if rrps.closed {
+		rrps.mu.Unlock()
+		_ = rps.Close(context.Background())
+		return ErrPoolClosed
+	}
+	if rrps.RulePools == nil {
+		rrps.RulePools = make(map[string]*RpcPoolSelector[T])
+	}
+	previous := rrps.RulePools[conf.Addr]
+	rrps.RulePools[conf.Addr] = rps
+	rItem.Name = fmt.Sprintf("rpc_pool_rule_%d", len(rrps.rlist))
+	rrps.rlist = append(rrps.rlist, rItem)
+	rrps.mu.Unlock()
+
+	if previous != nil {
+		if err := previous.Close(ctx); err != nil {
+			logger.Warn(ctx, "close replaced RPC rule pool failed", "addr", conf.Addr, "err", err)
+		}
+	}
+	return nil
+}
+
+// AddSvrTls registers an RPC server pool whose connections use TLS. cfuncTls and
+// tlsConf must both be provided; tlsConf may describe one-way or mutual TLS. It
+// mirrors AddSvr but wires the TLS connection factory instead of a plain one.
+func (rrps *RpcPoolRuleSelector[T]) AddSvrTls(ctx context.Context, conf *RpcServerConf,
+	cfuncTls CreateConnTls[T], tlsConf *tls.Config, nc NewThriftClient[T], ping PingSvr) error {
+	rrps.mu.RLock()
+	closed := rrps.closed
+	rrps.mu.RUnlock()
+	if closed {
+		return ErrPoolClosed
+	}
+	if conf == nil {
+		return errors.New("server config must not be nil")
+	}
+	if strings.TrimSpace(conf.Rule) == "" {
+		return errors.New("server rule must not be empty")
+	}
+	if cfuncTls == nil {
+		return errors.New("create conn tls func must not be nil")
+	}
+	if tlsConf == nil {
+		return errors.New("tls config must not be nil")
+	}
+	if err := rrps.validateRpcServerAddrs(conf.Addr); err != nil {
+		return err
+	}
+	gpConf := &GPoolConfig[T]{
+		Addrs:           conf.Addr,
+		MaxConns:        conf.MaxConns,
+		MaxIdleConns:    conf.MaxIdleConns,
+		MaxWaiters:      conf.MaxWaiters,
+		MaxConnLife:     conf.MaxConnLife,
+		MaxIdleConnLife: conf.MaxIdleConnLife,
+		PurgeRate:       conf.PurgeRate,
+		PingTicker:      conf.PingTicker,
+		CfuncTls:        cfuncTls,
+		TlsConf:         tlsConf,
 		Nc:              nc,
 		Ping:            ping,
 	}
