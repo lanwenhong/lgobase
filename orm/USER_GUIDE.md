@@ -959,18 +959,23 @@ maxidle = 50
 始终使用 `primary`，成功写入后的 `read_after_write` 时间窗口内查询也会回到主库。
 `replica_recovery_interval` 控制摘除副本的下一次探活间隔，省略时使用 5 秒。
 
-应用启动时让 dbpool 建立路由。路由段只引用物理连接段，不重复保存账号和密码。
+应用启动时让 dbpool 建立路由。推荐继续使用 URL token，路由 token 指向逻辑路由段，
+路由段只引用物理连接段，不重复保存账号和密码。
 
 ```go
 pool, err := dbpool.DbpoolNewFromFile(ctx, "/etc/myapp/db.ini")
 if err != nil {
     return err
 }
-if err := pool.AddRouter(ctx, "orders", "orders_router"); err != nil {
+if err := pool.AddRouter(ctx, "orders", "qfconf://orders_router?maxopen=100&maxidle=50"); err != nil {
     return err
 }
 router := pool.LgoRouters["orders"]
 ```
+
+为兼容已有代码，第三个参数也可以直接写 `orders_router` 配置节名。使用 token 时，
+`maxopen` 和 `maxidle` 会覆盖路由段中的同名值。单库连接仍使用
+`qfconf://orders_primary?maxopen=100&maxidle=50` 调用 `pool.Add`。
 
 `DbpoolNewFromFile` 同时兼容明文 INI 和历史 `FFFFFFFF` AES-CBC 加密文件。解密只在内存中
 进行，旧程序也可以继续使用 `dbenc.DbConfNew` 加 `dbpool.DbpoolNew`。URL token 格式保持
