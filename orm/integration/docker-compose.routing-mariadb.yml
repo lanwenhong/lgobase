@@ -1,0 +1,68 @@
+services:
+  mariadb-route-primary:
+    image: mariadb:11.8
+    environment:
+      MARIADB_ROOT_PASSWORD: password
+    command:
+      - mariadbd
+      - --server-id=101
+      - --log-bin=mariadb-bin
+      - --binlog-format=ROW
+      - --gtid-strict-mode=ON
+      - --log-basename=route-primary
+    ports:
+      - "3313:3306"
+    healthcheck:
+      test: ["CMD", "mariadb-admin", "ping", "-h", "127.0.0.1", "-uroot", "-ppassword"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    volumes:
+      - mariadb-route-primary:/var/lib/mysql
+
+  mariadb-route-replica-01:
+    image: mariadb:11.8
+    environment:
+      MARIADB_ROOT_PASSWORD: password
+    command:
+      - mariadbd
+      - --server-id=102
+      - --relay-log=route-relay-bin
+      - --read-only=ON
+      - --gtid-strict-mode=ON
+      - --log-basename=route-replica-01
+    ports:
+      - "3314:3306"
+    healthcheck:
+      test: ["CMD", "mariadb-admin", "ping", "-h", "127.0.0.1", "-uroot", "-ppassword"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    volumes:
+      - mariadb-route-replica-01:/var/lib/mysql
+
+  mariadb-route-replica-02:
+    image: mariadb:11.8
+    environment:
+      MARIADB_ROOT_PASSWORD: password
+    command:
+      - mariadbd
+      - --server-id=103
+      - --relay-log=route-relay-bin
+      - --read-only=ON
+      - --gtid-strict-mode=ON
+      - --log-basename=route-replica-02
+    ports:
+      - "3315:3306"
+    healthcheck:
+      test: ["CMD", "mariadb-admin", "ping", "-h", "127.0.0.1", "-uroot", "-ppassword"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    volumes:
+      - mariadb-route-replica-02:/var/lib/mysql
+
+volumes:
+  mariadb-route-primary:
+  mariadb-route-replica-01:
+  mariadb-route-replica-02:

@@ -1,3 +1,8 @@
+//go:build external
+
+// These tests require external TLS endpoints and private certificate material.
+// Run them explicitly with `go test -tags external ./network` when available.
+
 package network_test
 
 import (

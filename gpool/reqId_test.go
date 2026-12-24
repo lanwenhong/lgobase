@@ -1,3 +1,8 @@
+//go:build external
+
+// These tests call a developer-specific Thrift service on port 9090. Run them
+// explicitly with `go test -tags external ./gpool` when that service exists.
+
 package gpool_test
 
 import (

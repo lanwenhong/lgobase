@@ -462,7 +462,6 @@ func (cp *Cparse) isUserSelfParseWithCtx(ctx context.Context, tv reflect.StructF
 		logger.Warn(ctx, "parse config field failed", "err", fmt_e)
 		return errors.New(fmt_e), false
 	}
-	return errors.New("unknown error"), false
 }
 
 func (cp *Cparse) CparseGoWithCtx(ctx context.Context, stru interface{}, cfg *config.Gconf) error {

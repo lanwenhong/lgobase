@@ -1,3 +1,8 @@
+//go:build external
+
+// These tests require a local Redis cluster on ports 9001-9006. Run them
+// explicitly with `go test -tags external ./redispool` when available.
+
 package redispool_test
 
 import (

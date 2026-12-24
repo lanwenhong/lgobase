@@ -118,7 +118,7 @@ func TestCreate(t *testing.T) {
 	tdb.AutoMigrate(&User{})
 	u := User{
 		Name:      "wowow",
-		Age:       sql.NullInt64{11, true},
+		Age:       sql.NullInt64{Int64: 11, Valid: true},
 		Mobile:    "18010583872",
 		Sex:       "M",
 		CreatedAt: time.Now(),
@@ -163,7 +163,7 @@ func TestCreateMulti(t *testing.T) {
 	users := []User{
 		{
 			Name:      "wowow1",
-			Age:       sql.NullInt64{13, true},
+			Age:       sql.NullInt64{Int64: 13, Valid: true},
 			Mobile:    "18010583873",
 			Sex:       "F",
 			CreatedAt: time.Now(),
@@ -173,7 +173,7 @@ func TestCreateMulti(t *testing.T) {
 
 		{
 			Name:      "wowow2",
-			Age:       sql.NullInt64{14, true},
+			Age:       sql.NullInt64{Int64: 14, Valid: true},
 			Mobile:    "18010583874",
 			Sex:       "M",
 			CreatedAt: time.Now(),
@@ -183,7 +183,7 @@ func TestCreateMulti(t *testing.T) {
 
 		{
 			Name:      "wowow3",
-			Age:       sql.NullInt64{15, true},
+			Age:       sql.NullInt64{Int64: 15, Valid: true},
 			Mobile:    "18010583875",
 			Sex:       "M",
 			CreatedAt: time.Now(),

@@ -1,3 +1,8 @@
+//go:build external
+
+// These tests require Thrift services listening on developer-specific ports.
+// Run them explicitly with `go test -tags external ./gpool` when available.
+
 package gpool_test
 
 import (

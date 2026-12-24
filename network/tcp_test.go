@@ -1,3 +1,8 @@
+//go:build external
+
+// This test requires an echo service on localhost:8080. Run it explicitly with
+// `go test -tags external ./network` when that service is available.
+
 package network_test
 
 import (
@@ -38,12 +43,9 @@ func TestEcho(t *testing.T) {
 	}
 	//conn.SetOptLinger(ctx, 0)
 
-	time.Sleep(5 * time.Second)
-	for {
-		err = conn.Writen(ctx, b)
-		if err != nil {
-			t.Fatal(err)
-		}
+	defer conn.Close(ctx)
+	if err = conn.Writen(ctx, b); err != nil {
+		t.Fatal(err)
 	}
 
 }

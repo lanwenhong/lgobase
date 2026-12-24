@@ -75,10 +75,13 @@ func AesCbcDec(ctx context.Context, key string, enc string, iv string) ([]byte, 
 	bkey := []byte(key)
 	benc, _ := hex.DecodeString(iv + enc)
 
-	logger.Debug(ctx, "decode AES-CBC key", "key", bkey, "length", len(bkey))
+	// Never log key material. The database configuration loader uses this
+	// helper for encrypted production credentials, so only the length is safe
+	// to expose in diagnostics.
+	logger.Debug(ctx, "decode AES-CBC key", "key_length", len(bkey))
 	block, err := aes.NewCipher(bkey)
 	if err != nil {
-		logger.Warn(ctx, "initialize AES-CBC cipher failed", "key", key, "err", err)
+		logger.Warn(ctx, "initialize AES-CBC cipher failed", "key_length", len(bkey), "err", err)
 		return []byte(""), err
 	}
 	if len(benc) < aes.BlockSize {
