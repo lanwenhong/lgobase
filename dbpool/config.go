@@ -242,6 +242,54 @@ type RouterConfig struct {
 	MaxIdleConns            int
 }
 
+// parseRouterReference accepts either a route section name or the legacy
+// qfconf token form. When a token is used, maxopen and maxidle override the
+// values in the route section, matching Add's pool sizing semantics.
+func parseRouterReference(reference string) (group string, maxOpen, maxIdle *int, err error) {
+	reference = strings.TrimSpace(reference)
+	if reference == "" {
+		return "", nil, nil, fmt.Errorf("dbpool: router section or token is required")
+	}
+	if !strings.Contains(reference, "://") {
+		if !validConfigSectionName(reference) {
+			return "", nil, nil, fmt.Errorf("dbpool: invalid router section %q", reference)
+		}
+		return reference, nil, nil, nil
+	}
+
+	parsed, parseErr := url.Parse(reference)
+	if parseErr != nil || !strings.EqualFold(parsed.Scheme, "qfconf") || parsed.Host == "" || parsed.Path != "" || parsed.User != nil {
+		return "", nil, nil, fmt.Errorf("dbpool: invalid router token %q", reference)
+	}
+	group = parsed.Host
+	if !validConfigSectionName(group) {
+		return "", nil, nil, fmt.Errorf("dbpool: invalid router section %q", group)
+	}
+	values, parseErr := url.ParseQuery(parsed.RawQuery)
+	if parseErr != nil {
+		return "", nil, nil, fmt.Errorf("dbpool: invalid router token query: %w", parseErr)
+	}
+	for key, items := range values {
+		if len(items) != 1 || strings.TrimSpace(items[0]) == "" {
+			return "", nil, nil, fmt.Errorf("dbpool: invalid router token parameter %q", key)
+		}
+		value := strings.TrimSpace(items[0])
+		parsedValue, valueErr := strconv.Atoi(value)
+		if valueErr != nil || parsedValue < 0 {
+			return "", nil, nil, fmt.Errorf("dbpool: invalid router token parameter %q", key)
+		}
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "maxopen":
+			maxOpen = &parsedValue
+		case "maxidle":
+			maxIdle = &parsedValue
+		default:
+			return "", nil, nil, fmt.Errorf("dbpool: unknown router token parameter %q", key)
+		}
+	}
+	return group, maxOpen, maxIdle, nil
+}
+
 // ParseRouterConfig parses a read/write route section. The route section does
 // not contain credentials or endpoints. It only references physical sections,
 // which keeps connection secrets in one place and preserves old INI files.

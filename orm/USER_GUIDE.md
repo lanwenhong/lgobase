@@ -762,22 +762,100 @@ MySQL/MariaDB 错误号 1053、2002、2003、2006、2013、2055 和 PostgreSQL `
 
 ### 显式 Prepared
 
+显式 Prepared 从具体的 `*orm.DB` 或 `*orm.Tx` 获取。使用读写路由时，先通过
+`router.Primary()` 取得主库，再调用 `PrepareContext`。Prepared 绑定到获取它的
+连接池，之后不会随着 Router 的副本轮询而切换连接。因此写入、需要固定连接的重复
+读取，以及对一致性有明确要求的读取，都应从主库获取。普通读取仍直接调用
+`router.QueryContext`，由 Router 负责副本轮询和故障摘除。
+
 ```go
-query := db.NewQuery().Table("users").Select("id", "name").Where(orm.Eq("status", "active"))
-prepared, err := db.PrepareContext(ctx, query)
+router := pool.LgoRouters["orders"]
+primary := router.Primary()
+
+query := primary.NewQuery().
+    Table("users").
+    Select("id", "name").
+    Where(orm.Eq("status", "active"))
+
+prepared, err := primary.PrepareContext(ctx, query)
 if err != nil {
     return err
 }
 defer prepared.Close()
+
+// 不传参数时，使用准备阶段绑定的默认值 "active"。
 rows, err := prepared.QueryContext(ctx)
+if err != nil {
+    return err
+}
+defer rows.Close()
+
+// 也可以传入同样数量的新参数，SQL 结构保持不变。
+rows, err = prepared.QueryContext(ctx, "pending")
 if err != nil {
     return err
 }
 defer rows.Close()
 ```
 
-准备阶段固定 SQL 结构。执行阶段可以复用默认参数，也可以传入数量完全匹配的新参数。
-参数数量不匹配会在访问数据库前返回 `ErrInvalidValues`。
+`prepared.SQL()` 可以查看已经校验并提交给驱动的参数化 SQL 模板。准备阶段固定表名、
+字段、条件结构和占位符数量，执行阶段只能替换绑定值。参数数量不匹配会在访问数据库
+前返回 `ErrInvalidValues`。绑定值始终单独交给驱动，不能通过值参数改变 SQL 结构。
+
+写入使用对应的结构化方法，仍然从主库获取。下面的例子准备一个固定列形状的 INSERT，
+后续执行时只替换绑定值。
+
+```go
+insert := primary.NewQuery().Table("users")
+prepared, err := primary.PrepareInsertContext(ctx, insert,
+    map[string]any{"name": "alice", "status": "active"},
+)
+if err != nil {
+    return err
+}
+defer prepared.Close()
+
+result, err := prepared.ExecContext(ctx,
+    "bob", "pending", // 顺序与准备阶段生成的占位符一致
+)
+if err != nil {
+    return err
+}
+_ = result
+```
+
+`PrepareUpdateContext`、`PrepareUpdateExprContext`、`PrepareDeleteContext` 和
+`PrepareUpsertContext` 的获取方式相同。它们都会在准备阶段固定列、SET、条件或冲突
+形状，执行时只接受同样数量的绑定参数。
+
+事务中的 Prepared 必须从事务对象获取，使准备和执行使用同一个事务连接。
+
+```go
+tx, err := primary.BeginTx(ctx, nil)
+if err != nil {
+    return err
+}
+defer tx.Rollback()
+
+prepared, err := tx.PrepareContext(ctx,
+    tx.NewQuery().Table("users").Select("id").Where(orm.Eq("status", "active")),
+)
+if err != nil {
+    return err
+}
+defer prepared.Close()
+
+rows, err := prepared.QueryContext(ctx)
+if err != nil {
+    return err
+}
+defer rows.Close()
+
+return tx.Commit()
+```
+
+事务提交或回滚后，事务上的 Prepared 不应继续使用。应用完成显式 Prepared 的使用后，
+应始终调用 `Close` 释放底层语句。
 
 ### 自动 Prepared 缓存
 
@@ -797,6 +875,13 @@ defer db.Close()
 
 自动缓存按方言和参数化 SQL 形状建立有界 LRU。参数值不会进入缓存键。事务缓存独立于 DB
 缓存，提交、回滚、Reset 和 Close 都会释放语句。
+
+Router 没有额外的全局 Prepared 缓存。Router 选择主库或某个健康副本后，会直接使用该
+`*orm.DB` 的自动缓存。主库和每个副本各自维护独立的 LRU，同一条 SQL 可能在多个物理连接
+池中分别准备一次。要让读写路由的所有物理连接都使用自动 Prepared，必须在主库和每个副本
+对应的 `db.ini` 配置节中分别设置 `prepare_stmt = true`。只在 Router 配置节设置不会
+开启缓存。可以通过 `router.Primary().PreparedCacheStats()` 和
+`router.Replicas()[i].PreparedCacheStats()` 分别查看各连接池的命中情况。
 
 ```go
 stats := db.PreparedCacheStats()
@@ -847,13 +932,16 @@ charset = utf8mb4
 prepare_stmt = true
 prepare_cache_size = 256
 
-[orders_replica]
+[orders_replica_01]
 driver = mysql
 host = 127.0.0.2
 port = 3306
 user = orm_read
 pswd = replace-at-deploy
 dtbs = orders
+prepare_stmt = true
+prepare_cache_size = 256
+# 复制本节为 orders_replica_02、orders_replica_03，并分别填写各自地址
 
 [orders_router]
 kind = readwrite
@@ -871,18 +959,23 @@ maxidle = 50
 始终使用 `primary`，成功写入后的 `read_after_write` 时间窗口内查询也会回到主库。
 `replica_recovery_interval` 控制摘除副本的下一次探活间隔，省略时使用 5 秒。
 
-应用启动时让 dbpool 建立路由。路由段只引用物理连接段，不重复保存账号和密码。
+应用启动时让 dbpool 建立路由。推荐继续使用 URL token，路由 token 指向逻辑路由段，
+路由段只引用物理连接段，不重复保存账号和密码。
 
 ```go
 pool, err := dbpool.DbpoolNewFromFile(ctx, "/etc/myapp/db.ini")
 if err != nil {
     return err
 }
-if err := pool.AddRouter(ctx, "orders", "orders_router"); err != nil {
+if err := pool.AddRouter(ctx, "orders", "qfconf://orders_router?maxopen=100&maxidle=50"); err != nil {
     return err
 }
 router := pool.LgoRouters["orders"]
 ```
+
+为兼容已有代码，第三个参数也可以直接写 `orders_router` 配置节名。使用 token 时，
+`maxopen` 和 `maxidle` 会覆盖路由段中的同名值。单库连接仍使用
+`qfconf://orders_primary?maxopen=100&maxidle=50` 调用 `pool.Add`。
 
 `DbpoolNewFromFile` 同时兼容明文 INI 和历史 `FFFFFFFF` AES-CBC 加密文件。解密只在内存中
 进行，旧程序也可以继续使用 `dbenc.DbConfNew` 加 `dbpool.DbpoolNew`。URL token 格式保持

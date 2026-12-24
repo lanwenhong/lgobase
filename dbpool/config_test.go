@@ -223,6 +223,30 @@ func TestParseRouterConfig(t *testing.T) {
 	}
 }
 
+func TestParseRouterReferenceSupportsSectionAndToken(t *testing.T) {
+	group, maxOpen, maxIdle, err := parseRouterReference("orders_router")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group != "orders_router" || maxOpen != nil || maxIdle != nil {
+		t.Fatalf("section reference = %q, %v, %v", group, maxOpen, maxIdle)
+	}
+
+	group, maxOpen, maxIdle, err = parseRouterReference("qfconf://orders_router?maxopen=120&maxidle=60")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if group != "orders_router" || maxOpen == nil || *maxOpen != 120 || maxIdle == nil || *maxIdle != 60 {
+		t.Fatalf("token reference = %q, %v, %v", group, maxOpen, maxIdle)
+	}
+}
+
+func TestParseRouterReferenceRejectsUnknownTokenParameter(t *testing.T) {
+	if _, _, _, err := parseRouterReference("qfconf://orders_router?timeout=1"); err == nil {
+		t.Fatal("unknown router token parameter accepted")
+	}
+}
+
 func TestParseRouterConfigDefaultsAndValidation(t *testing.T) {
 	config, err := ParseRouterConfig(map[string]string{
 		"kind":    "router",

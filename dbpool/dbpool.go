@@ -160,19 +160,30 @@ func (dbpool *Dbpool) Add(ctx context.Context, db string, url string, model int)
 	return err
 }
 
-// AddRouter loads a read/write route from an INI section and creates the
-// referenced LGO ORM pools on demand. Physical sections remain reusable by
-// Dbpool.Add and legacy single-pool callers.
-func (dbpool *Dbpool) AddRouter(ctx context.Context, name, group string) error {
+// AddRouter loads a read/write route from an INI section or a qfconf token and
+// creates the referenced LGO ORM pools on demand. A token has the form
+// qfconf://orders_router?maxopen=100&maxidle=50. Physical sections remain
+// reusable by Dbpool.Add and legacy single-pool callers.
+func (dbpool *Dbpool) AddRouter(ctx context.Context, name, reference string) error {
 	if dbpool == nil || dbpool.Tset == nil {
 		return errors.New("database config is nil")
 	}
-	if strings.TrimSpace(name) == "" || !validConfigSectionName(strings.TrimSpace(group)) {
-		return errors.New("router name and group are required and group must be a valid INI section")
+	if strings.TrimSpace(name) == "" {
+		return errors.New("router name is required")
+	}
+	group, maxOpen, maxIdle, err := parseRouterReference(reference)
+	if err != nil {
+		return err
 	}
 	config, err := ParseRouterConfig(dbpool.Tset.DbConfReadGroup(group))
 	if err != nil {
 		return err
+	}
+	if maxOpen != nil {
+		config.MaxOpenConns = *maxOpen
+	}
+	if maxIdle != nil {
+		config.MaxIdleConns = *maxIdle
 	}
 	groups := append([]string{config.Primary}, config.Replicas...)
 	for _, physicalGroup := range groups {

@@ -75,14 +75,18 @@ MariaDB 连接段使用 `driver = mariadb`。它仍通过 `go-sql-driver/mysql` 
 和 `USE_GORM` 不读取这两个 ORM 专用配置项。应用可以通过 LGO ORM 的
 `PreparedCacheStats()` 读取缓存命中和淘汰统计。
 
-启动时调用：
+启动时可以继续使用 URL token 风格调用 Router。Router token 指向的是逻辑路由段，
+路由段内部再引用 `primary` 和 `replicas` 物理连接段：
 
 ```go
-if err := pool.AddRouter(ctx, "orders", "orders_router"); err != nil {
+if err := pool.AddRouter(ctx, "orders", "qfconf://orders_router?maxopen=100&maxidle=50"); err != nil {
     return err
 }
 router := pool.LgoRouters["orders"]
 ```
+
+为兼容已有代码，第三个参数也可以直接写 `orders_router` 配置节名。使用 token 时，
+`maxopen` 和 `maxidle` 会覆盖路由段中的同名值。
 
 写入和事务固定使用主库。查询在健康副本间轮询。连接拒绝、连接断开、网络超时和驱动坏连接
 会暂时摘除副本，所有副本不可用时查询回退主库。摘除副本会在恢复间隔到期后的下一次读请求
