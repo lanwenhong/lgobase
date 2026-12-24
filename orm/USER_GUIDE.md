@@ -876,6 +876,13 @@ defer db.Close()
 自动缓存按方言和参数化 SQL 形状建立有界 LRU。参数值不会进入缓存键。事务缓存独立于 DB
 缓存，提交、回滚、Reset 和 Close 都会释放语句。
 
+Router 没有额外的全局 Prepared 缓存。Router 选择主库或某个健康副本后，会直接使用该
+`*orm.DB` 的自动缓存。主库和每个副本各自维护独立的 LRU，同一条 SQL 可能在多个物理连接
+池中分别准备一次。要让读写路由的所有物理连接都使用自动 Prepared，必须在主库和每个副本
+对应的 `db.ini` 配置节中分别设置 `prepare_stmt = true`。只在 Router 配置节设置不会
+开启缓存。可以通过 `router.Primary().PreparedCacheStats()` 和
+`router.Replicas()[i].PreparedCacheStats()` 分别查看各连接池的命中情况。
+
 ```go
 stats := db.PreparedCacheStats()
 log.Printf("prepared hit=%d miss=%d evictions=%d size=%d capacity=%d",
@@ -925,13 +932,16 @@ charset = utf8mb4
 prepare_stmt = true
 prepare_cache_size = 256
 
-[orders_replica]
+[orders_replica_01]
 driver = mysql
 host = 127.0.0.2
 port = 3306
 user = orm_read
 pswd = replace-at-deploy
 dtbs = orders
+prepare_stmt = true
+prepare_cache_size = 256
+# 复制本节为 orders_replica_02、orders_replica_03，并分别填写各自地址
 
 [orders_router]
 kind = readwrite
