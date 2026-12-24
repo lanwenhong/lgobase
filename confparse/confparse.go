@@ -483,7 +483,6 @@ func (cp *Cparse) isUserSelfParse(tv reflect.StructField) (error, bool) {
 		logger.Warn(ctx, "parse config field failed", "err", fmt_e)
 		return errors.New(fmt_e), false
 	}
-	return errors.New("unknown error"), false
 }
 
 func (cp *Cparse) CparseGo(stru interface{}, cfg *config.Gconf) error {

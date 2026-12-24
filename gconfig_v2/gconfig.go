@@ -574,7 +574,6 @@ func (py *ParseYaml) feedMapValue(ctx context.Context, line, k, v string, pNode 
 	default:
 		return py.errLine(line)
 	}
-	return nil
 }
 
 func (py *ParseYaml) feedMap(ctx context.Context, line, k, v string, pNode *AstNode, indent int) error {

@@ -1,3 +1,8 @@
+//go:build external
+
+// These tests require the external terminal service and its private CA file.
+// Run them explicitly with `go test -tags external ./network` when available.
+
 package network_test
 
 import (

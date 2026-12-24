@@ -86,7 +86,7 @@ func (gcf *Gconf) getIkExd(line_key string, ex_key string, exd_line string, re *
 	if len(match) >= 3 {
 		k := strings.TrimSpace(match[1])
 		v := strings.TrimSpace(match[2])
-		logger.Debug(ctx, "loaded config entry", "key", k, "value", v)
+		logger.Debug(ctx, "loaded config entry", "key", k, "value", redactConfigValue(k, v))
 		if _, ok := gcf.GlineExtend[line_key][ex_key]; ok {
 			exDataLen := len(gcf.GlineExtend[line_key][ex_key])
 			if *newLineTag {
@@ -99,7 +99,7 @@ func (gcf *Gconf) getIkExd(line_key string, ex_key string, exd_line string, re *
 			}
 		} else {
 			if _, ok := gcf.GlineExtend[line_key]; ok {
-				logger.Debug(ctx, "loaded extended config entry", "key", line_key, "value", gcf.GlineExtend[line_key])
+				logger.Debug(ctx, "loaded extended config entry", "key", line_key, "entry_count", len(gcf.GlineExtend[line_key]))
 				oneMap := make(map[string]string)
 				oneMap[k] = v
 				xval := make([]map[string]string, 0)
@@ -184,7 +184,7 @@ func (gcf *Gconf) DoConfParse(ctx context.Context, br *bufio.Reader) error {
 				continue
 			}
 			//fmt.Printf("k=%s v=%s\n", k, v)
-			logger.Debug(ctx, "parse config key-value", "key", k, "value", v)
+			logger.Debug(ctx, "parse config key-value", "key", k, "value", redactConfigValue(k, v))
 			//imap[k] = v
 			imap[k] = append(imap[k], v)
 			line_key = k
@@ -205,6 +205,16 @@ func (gcf *Gconf) DoConfParse(ctx context.Context, br *bufio.Reader) error {
 	//logger.Debug(ctx, "gconfig", "Gcf", gcf.Gcf)
 	//logger.Debug(ctx, "gconfig", "gcf.GlineExtend", gcf.GlineExtend)
 	return nil
+}
+
+func redactConfigValue(key, value string) string {
+	normalized := strings.ToLower(strings.NewReplacer("_", "", "-", "").Replace(strings.TrimSpace(key)))
+	switch normalized {
+	case "password", "passwd", "pswd", "secret", "token", "privatekey", "accesskey", "secretkey":
+		return "<redacted>"
+	default:
+		return value
+	}
 }
 
 func (gcf *Gconf) GconfParse() error {

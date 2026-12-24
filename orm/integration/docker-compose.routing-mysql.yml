@@ -1,0 +1,68 @@
+services:
+  mysql-route-primary:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: password
+    command:
+      - mysqld
+      - --server-id=201
+      - --log-bin=mysql-bin
+      - --binlog-format=ROW
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+    ports:
+      - "3323:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-ppassword"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    volumes:
+      - mysql-route-primary:/var/lib/mysql
+
+  mysql-route-replica-01:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: password
+    command:
+      - mysqld
+      - --server-id=202
+      - --relay-log=mysql-relay-bin
+      - --read-only=ON
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+    ports:
+      - "3324:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-ppassword"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    volumes:
+      - mysql-route-replica-01:/var/lib/mysql
+
+  mysql-route-replica-02:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: password
+    command:
+      - mysqld
+      - --server-id=203
+      - --relay-log=mysql-relay-bin
+      - --read-only=ON
+      - --gtid-mode=ON
+      - --enforce-gtid-consistency=ON
+    ports:
+      - "3325:3306"
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-ppassword"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    volumes:
+      - mysql-route-replica-02:/var/lib/mysql
+
+volumes:
+  mysql-route-primary:
+  mysql-route-replica-01:
+  mysql-route-replica-02:

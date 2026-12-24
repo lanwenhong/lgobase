@@ -192,6 +192,18 @@ func (l MyDBlogger) Error(ctx context.Context, msg string, data ...interface{}) 
 }
 
 func (l MyDBlogger) Trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error) {
+	l.trace(ctx, begin, fc, err, FileWithShortLineNumV2(utils.FileWithLineNum()))
+}
+
+// TraceWithSource is used by compatible execution layers that can identify
+// the application's call site. GORM continues to use Trace, while the custom
+// ORM uses this method so source_db remains the caller and source remains the
+// internal logger location added by slog.
+func (l MyDBlogger) TraceWithSource(ctx context.Context, begin time.Time, fc func() (string, int64), err error, source string) {
+	l.trace(ctx, begin, fc, err, source)
+}
+
+func (l MyDBlogger) trace(ctx context.Context, begin time.Time, fc func() (string, int64), err error, source string) {
 	if l.glog != nil && l.glog.LogObj != nil {
 		l.fileCheck()
 	}
@@ -204,14 +216,14 @@ func (l MyDBlogger) Trace(ctx context.Context, begin time.Time, fc func() (strin
 	switch {
 	case err != nil && l.LogLevel >= dlog.Error && (!errors.Is(err, dlog.ErrRecordNotFound) || !l.IgnoreRecordNotFoundError):
 		sql, rows := fc()
-		slog.Default().ErrorContext(ctx, "SQLERRLOG", "sql", sql, "cost", cost, "rows", rows, "err", err, "source_db", FileWithShortLineNumV2(utils.FileWithLineNum()))
+		slog.Default().ErrorContext(ctx, "SQLERRLOG", "sql", sql, "cost", cost, "rows", rows, "err", err, "source_db", source)
 
 	case elapsed > l.SlowThreshold && l.SlowThreshold != 0 && l.LogLevel >= dlog.Warn:
 		sql, rows := fc()
 		slowLog := fmt.Sprintf("SLOW SQL >= %v", l.SlowThreshold)
-		slog.Default().WarnContext(ctx, "SQLSLOWLOG", "slowlog", slowLog, "rows", rows, "sql", sql, "cost", cost, "source_db", FileWithShortLineNumV2(utils.FileWithLineNum()))
+		slog.Default().WarnContext(ctx, "SQLSLOWLOG", "slowlog", slowLog, "rows", rows, "sql", sql, "cost", cost, "source_db", source)
 	case l.LogLevel == dlog.Info:
 		sql, rows := fc()
-		slog.Default().InfoContext(ctx, "SQLLOG", "rows", rows, "sql", sql, "cost", cost, "source_db", FileWithShortLineNumV2(utils.FileWithLineNum()))
+		slog.Default().InfoContext(ctx, "SQLLOG", "rows", rows, "sql", sql, "cost", cost, "source_db", source)
 	}
 }

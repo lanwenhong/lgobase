@@ -9,7 +9,9 @@ require (
 	github.com/go-sql-driver/mysql v1.7.1
 	github.com/google/uuid v1.6.0
 	github.com/hyperjumptech/grule-rule-engine v1.20.3
+	github.com/jackc/pgx/v5 v5.3.0
 	github.com/jmoiron/sqlx v1.3.4
+	github.com/lib/pq v1.12.3
 	github.com/json-iterator/go v1.1.12
 	//github.com/kjk/betterguid v0.0.0-20170621091430-c442874ba63a
 	github.com/oklog/ulid v1.3.1
@@ -20,6 +22,7 @@ require (
 	github.com/sirupsen/logrus v1.9.3
 	github.com/sony/sonyflake v1.2.0
 	gorm.io/driver/mysql v1.5.1
+	gorm.io/driver/postgres v1.5.0
 	gorm.io/gorm v1.25.3
 )
 
@@ -29,6 +32,8 @@ require (
 )
 
 require (
+	github.com/jackc/pgpassfile v1.0.0 // indirect
+	github.com/jackc/pgservicefile v0.0.0-20221227161230-091c0ba34f0a // indirect
 	dario.cat/mergo v1.0.2 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/ProtonMail/go-crypto v1.3.0 // indirect

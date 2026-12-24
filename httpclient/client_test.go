@@ -1,3 +1,8 @@
+//go:build external
+
+// This test requires an HTTPS service and local CA material. Run it explicitly
+// with `go test -tags external ./httpclient` when that environment exists.
+
 package httpclient_test
 
 import (

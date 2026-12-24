@@ -1,1 +1,6 @@
 .idea
+
+# Test and local runtime artifacts
+*.log
+*.log.*
+tls
