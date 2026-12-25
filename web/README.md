@@ -43,3 +43,25 @@ api, _ := engine.Group("/api", authMiddleware)
 v1, _ := api.Group("/v1")
 v1.GET("/orders/:id", getOrder)
 ```
+
+## 静态文件
+
+`Static` 将本地目录挂载到 URL 前缀，同时注册 GET 和 HEAD。目录索引默认关闭，路径穿越
+和指向根目录外的符号链接会返回 404。成功响应默认使用 `Cache-Control: public, max-age=3600`。
+
+```go
+if err := engine.Static("/assets", "./public"); err != nil {
+    log.Fatal(err)
+}
+```
+
+需要自定义缓存策略时使用 `StaticWithOptions`。
+
+```go
+_ = engine.StaticWithOptions("/assets", "./public", web.StaticOptions{
+    CacheControl: "public, max-age=86400, immutable",
+})
+```
+
+静态根目录应在应用启动时配置。框架不会把请求路径拼接到响应头、SQL 或日志格式中，文件
+路径会先校验为根目录内的安全相对路径，再打开文件。

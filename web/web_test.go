@@ -423,3 +423,107 @@ func TestRouterGroupRejectsInvalidPrefixAndLateRegistration(t *testing.T) {
 		t.Fatalf("late group error = %v", err)
 	}
 }
+
+func TestStaticServesFilesWithSafeHeadersAndHEAD(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "app.js"), []byte("console.log('ok')"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "nested"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	engine := web.New()
+	if err := engine.Static("/assets/", root); err != nil {
+		t.Fatal(err)
+	}
+
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "console.log('ok')" {
+		t.Fatalf("static response = %d %q", recorder.Code, recorder.Body.String())
+	}
+	if got := recorder.Header().Get("Cache-Control"); got != "public, max-age=3600" {
+		t.Fatalf("cache control = %q", got)
+	}
+	if got := recorder.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Fatalf("content type options = %q", got)
+	}
+
+	head := httptest.NewRecorder()
+	engine.ServeHTTP(head, httptest.NewRequest(http.MethodHead, "/assets/app.js", nil))
+	if head.Code != http.StatusOK || head.Body.Len() != 0 {
+		t.Fatalf("HEAD response = %d body=%d", head.Code, head.Body.Len())
+	}
+}
+
+func TestStaticRejectsTraversalDirectoriesAndEscapingSymlinks(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "public.txt"), []byte("public"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	secret := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(secret, []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(secret, filepath.Join(root, "link.txt")); err != nil {
+		t.Skipf("symlink is unavailable: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "dir"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	engine := web.New()
+	if err := engine.Static("/assets", root); err != nil {
+		t.Fatal(err)
+	}
+	for _, requestPath := range []string{"/assets/../secret.txt", "/assets/dir", "/assets/link.txt"} {
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, requestPath, nil))
+		if recorder.Code != http.StatusNotFound || strings.Contains(recorder.Body.String(), "secret") {
+			t.Fatalf("unsafe path %q response = %d %q", requestPath, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestStaticRegistrationIsAtomicOnRouteConflict(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "app.js"), []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	engine := web.New()
+	if err := engine.GET("/assets/*path", func(c *web.Context) { _ = c.String(http.StatusOK, "existing") }); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Static("/assets", root); !errors.Is(err, web.ErrRouteConflict) {
+		t.Fatalf("static conflict error = %v", err)
+	}
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/assets/app.js", nil))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "existing" {
+		t.Fatalf("route changed after failed static registration = %d %q", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestRouterGroupStaticAppliesGroupMiddleware(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "app.css"), []byte("body{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	engine := web.New()
+	called := false
+	group, err := engine.Group("/web", func(c *web.Context) {
+		called = true
+		c.Next()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := group.Static("/assets", root); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/web/assets/app.css", nil))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "body{}" || !called {
+		t.Fatalf("group static response = %d %q middleware=%v", recorder.Code, recorder.Body.String(), called)
+	}
+}

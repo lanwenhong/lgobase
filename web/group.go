@@ -95,6 +95,24 @@ func (g *RouterGroup) OPTIONS(path string, handlers ...HandlerFunc) error {
 	return g.Handle("OPTIONS", path, handlers...)
 }
 
+// Static mounts a directory below the group's prefix and applies the group
+// middleware before serving each file.
+func (g *RouterGroup) Static(prefix, root string) error {
+	return g.StaticWithOptions(prefix, root, StaticOptions{})
+}
+
+// StaticWithOptions is the group-scoped form of Engine.StaticWithOptions.
+func (g *RouterGroup) StaticWithOptions(prefix, root string, options StaticOptions) error {
+	if g == nil || g.engine == nil {
+		return ErrInvalidPath
+	}
+	normalized, err := normalizeGroupPrefix(prefix)
+	if err != nil {
+		return err
+	}
+	return mountStatic(g.engine, joinRoutePaths(g.prefix, normalized), root, options, g.handlers)
+}
+
 func validateHandlers(handlers []HandlerFunc) error {
 	for _, handler := range handlers {
 		if handler == nil {

@@ -92,6 +92,19 @@ func (e *Engine) Handle(method, path string, handlers ...HandlerFunc) error {
 			return ErrNoHandler
 		}
 	}
+	return e.handleMethods([]string{method}, path, handlers)
+}
+
+// handleMethods registers the same handler chain for several methods in one
+// immutable snapshot update. This keeps convenience registrations such as
+// static GET and HEAD routes atomic when one of the methods conflicts.
+func (e *Engine) handleMethods(methods []string, path string, handlers []HandlerFunc) error {
+	if e == nil {
+		return errors.New("web: nil engine")
+	}
+	if len(methods) == 0 || len(handlers) == 0 {
+		return ErrNoHandler
+	}
 	if e.started.Load() {
 		return ErrRoutesFrozen
 	}
@@ -101,9 +114,14 @@ func (e *Engine) Handle(method, path string, handlers ...HandlerFunc) error {
 		return ErrRoutesFrozen
 	}
 	current := e.routeSnapshot()
-	next, err := current.Add(method, path, append([]HandlerFunc(nil), handlers...))
-	if err != nil {
-		return err
+	next := current
+	chain := append([]HandlerFunc(nil), handlers...)
+	for _, method := range methods {
+		var err error
+		next, err = next.Add(method, path, chain)
+		if err != nil {
+			return err
+		}
 	}
 	e.routes.Store(next)
 	return nil
