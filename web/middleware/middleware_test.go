@@ -333,3 +333,70 @@ func TestCSRFRejectsWeakConfiguration(t *testing.T) {
 		t.Fatalf("weak secret error = %v", err)
 	}
 }
+
+func TestRateLimitUsesDirectPeerAndReturnsRetryHeaders(t *testing.T) {
+	engine := web.New()
+	engine.Use(middleware.RateLimit(middleware.RateLimitConfig{Limit: 2, Window: time.Minute}))
+	if err := engine.GET("/limited", func(c *web.Context) { _ = c.NoContent(http.StatusNoContent) }); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		request := httptest.NewRequest(http.MethodGet, "/limited", nil)
+		request.RemoteAddr = "192.0.2.10:1234"
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusNoContent {
+			t.Fatalf("allowed response %d = %d", attempt, recorder.Code)
+		}
+	}
+	denied := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/limited", nil)
+	request.RemoteAddr = "192.0.2.10:1234"
+	engine.ServeHTTP(denied, request)
+	if denied.Code != http.StatusTooManyRequests || denied.Header().Get("Retry-After") == "" || denied.Header().Get("X-RateLimit-Remaining") != "0" {
+		t.Fatalf("limited response = %d %#v", denied.Code, denied.Header())
+	}
+
+	differentPeer := httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodGet, "/limited", nil)
+	request.RemoteAddr = "192.0.2.11:1234"
+	engine.ServeHTTP(differentPeer, request)
+	if differentPeer.Code != http.StatusNoContent {
+		t.Fatalf("different peer response = %d", differentPeer.Code)
+	}
+}
+
+func TestRateLimitCustomKeyAndCapacity(t *testing.T) {
+	engine := web.New()
+	engine.Use(middleware.RateLimit(middleware.RateLimitConfig{
+		Limit:   1,
+		Window:  time.Minute,
+		MaxKeys: 1,
+		Key: func(request *http.Request) string {
+			return request.Header.Get("X-Consumer")
+		},
+	}))
+	if err := engine.GET("/limited", func(c *web.Context) { _ = c.NoContent(http.StatusNoContent) }); err != nil {
+		t.Fatal(err)
+	}
+	first := httptest.NewRequest(http.MethodGet, "/limited", nil)
+	first.Header.Set("X-Consumer", "one")
+	firstRecorder := httptest.NewRecorder()
+	engine.ServeHTTP(firstRecorder, first)
+	if firstRecorder.Code != http.StatusNoContent {
+		t.Fatalf("first custom key response = %d", firstRecorder.Code)
+	}
+	second := httptest.NewRequest(http.MethodGet, "/limited", nil)
+	second.Header.Set("X-Consumer", "two")
+	secondRecorder := httptest.NewRecorder()
+	engine.ServeHTTP(secondRecorder, second)
+	if secondRecorder.Code != http.StatusServiceUnavailable {
+		t.Fatalf("capacity response = %d", secondRecorder.Code)
+	}
+}
+
+func TestRateLimitRejectsInvalidConfiguration(t *testing.T) {
+	if _, err := middleware.NewRateLimit(middleware.RateLimitConfig{Limit: 0, Window: time.Minute}); !errors.Is(err, middleware.ErrInvalidRateLimitConfig) {
+		t.Fatalf("invalid rate limit error = %v", err)
+	}
+}

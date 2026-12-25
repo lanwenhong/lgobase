@@ -101,3 +101,20 @@ engine.Use(middleware.CSRF(middleware.CSRFConfig{
 GET、HEAD、OPTIONS 和 TRACE 只会下发令牌。POST、PUT、PATCH、DELETE 等方法必须提交与
 Cookie 完全匹配且签名有效的令牌，失败返回 403。表单请求也可以使用默认的 `csrf_token`
 字段，框架会恢复请求体供后续绑定继续读取。
+
+## 限流
+
+`RateLimit` 使用并发安全的固定时间窗口计数。默认键是 TCP 直接对端 IP，不读取
+`X-Forwarded-For`。超过限制返回 429，并带有 `Retry-After`、`X-RateLimit-Limit`、
+`X-RateLimit-Remaining` 和 `X-RateLimit-Reset`。
+
+```go
+engine.Use(middleware.RateLimit(middleware.RateLimitConfig{
+    Limit:  100,
+    Window: time.Minute,
+}))
+```
+
+部署在受信反向代理后时，应用可以显式提供 `Key`，并使用 `web/server.ClientIP` 配合已经
+解析好的受信代理网段。框架不会自动信任转发头。`MaxKeys` 用于限制内存中的客户端键数量，
+新键无法进入满的窗口时返回 503。
