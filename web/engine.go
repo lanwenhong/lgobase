@@ -275,6 +275,14 @@ func (e *Engine) routeSnapshot() *router.Table {
 	return value.(*router.Table)
 }
 
+// Routes returns a copy of all routes registered before request serving began.
+func (e *Engine) Routes() []router.Route {
+	if e == nil {
+		return nil
+	}
+	return e.routeSnapshot().Routes()
+}
+
 // ServeHTTP implements http.Handler.
 func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if e == nil {

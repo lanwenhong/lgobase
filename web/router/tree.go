@@ -31,6 +31,13 @@ type Params []Param
 // Table is an immutable collection of method-specific route trees.
 type Table struct {
 	methods map[string]*methodTree
+	routes  []Route
+}
+
+// Route describes one statically registered method and path.
+type Route struct {
+	Method string
+	Path   string
 }
 
 type methodTree struct {
@@ -118,7 +125,19 @@ func (t *Table) Add(method, path string, value any) (*Table, error) {
 	}
 	current.value = value
 	current.set = true
+	next.routes = append(next.routes, Route{Method: method, Path: path})
 	return next, nil
+}
+
+// Routes returns a copy of the statically registered routes in registration
+// order. The returned slice can be modified without affecting the table.
+func (t *Table) Routes() []Route {
+	if t == nil || len(t.routes) == 0 {
+		return nil
+	}
+	routes := make([]Route, len(t.routes))
+	copy(routes, t.routes)
+	return routes
 }
 
 // Match finds a route for method and path. If the path exists for another
@@ -199,6 +218,7 @@ func appendParams(params Params, param Param) Params {
 
 func cloneTable(source *Table) *Table {
 	result := New()
+	result.routes = append(result.routes, source.routes...)
 	for method, tree := range source.methods {
 		result.methods[method] = &methodTree{root: cloneNode(tree.root)}
 	}

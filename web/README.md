@@ -205,6 +205,19 @@ _ = engine.SetRenderer(render.RendererFunc(func(name string, data any) ([]byte, 
 }))
 ```
 
+## OpenAPI
+
+`web/openapi` 根据启动阶段注册的静态路由生成 OpenAPI 3.0.3 文档。生成过程只读取路由快照，
+不进入请求路径，也不会处理请求参数。路径参数和末尾通配符会转换为 OpenAPI path 参数。
+
+```go
+document, err := openapi.FromEngine(engine, "orders", "1.0.0")
+if err != nil {
+    log.Fatal(err)
+}
+payload, err := openapi.Marshal(document)
+```
+
 ## WebSocket 边界
 
 `Context.Hijack` 只负责通过标准 `http.ResponseController` 转移底层连接，WebSocket 握手、
