@@ -83,3 +83,21 @@ engine.Use(middleware.CORS(middleware.CORSConfig{
 
 没有 `Origin` 的请求按普通请求继续处理。未允许的实际跨域请求也会继续处理，但不会添加
 跨域响应头。`NewCORS` 可用于在应用启动阶段显式处理配置错误。
+
+## CSRF
+
+需要 Cookie 会话的写操作可以启用带 HMAC 签名的双提交令牌。`Secret` 至少使用 32 字节，
+并在同一负载均衡集群的实例之间保持一致。令牌默认写入 `_csrf` Cookie，客户端通过
+`X-CSRF-Token` Header 回传。Cookie 有意不设置 `HttpOnly`，以便浏览器脚本读取后设置 Header。
+
+```go
+engine.Use(middleware.CSRF(middleware.CSRFConfig{
+    Secret:   appConfig.CSRFSecret,
+    Secure:   true,
+    SameSite: http.SameSiteLaxMode,
+}))
+```
+
+GET、HEAD、OPTIONS 和 TRACE 只会下发令牌。POST、PUT、PATCH、DELETE 等方法必须提交与
+Cookie 完全匹配且签名有效的令牌，失败返回 403。表单请求也可以使用默认的 `csrf_token`
+字段，框架会恢复请求体供后续绑定继续读取。

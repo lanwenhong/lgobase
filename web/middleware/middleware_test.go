@@ -2,8 +2,10 @@ package middleware_test
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -249,5 +251,85 @@ func TestCORSRejectsCredentialsWithWildcardOrigin(t *testing.T) {
 		AllowCredentials: true,
 	}); !errors.Is(err, middleware.ErrInvalidCORSConfig) {
 		t.Fatalf("wildcard credentials error = %v", err)
+	}
+}
+
+func TestCSRFSignsCookieAndValidatesHeader(t *testing.T) {
+	secret := []byte("01234567890123456789012345678901")
+	engine := web.New()
+	engine.Use(middleware.CSRF(middleware.CSRFConfig{Secret: secret}))
+	if err := engine.GET("/form", func(c *web.Context) { _ = c.String(http.StatusOK, "form") }); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.POST("/form", func(c *web.Context) { _ = c.String(http.StatusCreated, "saved") }); err != nil {
+		t.Fatal(err)
+	}
+
+	get := httptest.NewRecorder()
+	engine.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/form", nil))
+	csrfCookie := get.Result().Cookies()
+	if len(csrfCookie) != 1 || csrfCookie[0].Name != "_csrf" || csrfCookie[0].Value == "" {
+		t.Fatalf("CSRF cookie = %#v", csrfCookie)
+	}
+
+	post := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/form", nil)
+	request.AddCookie(csrfCookie[0])
+	request.Header.Set("X-CSRF-Token", csrfCookie[0].Value)
+	engine.ServeHTTP(post, request)
+	if post.Code != http.StatusCreated || post.Body.String() != "saved" {
+		t.Fatalf("valid CSRF response = %d %q", post.Code, post.Body.String())
+	}
+
+	denied := httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodPost, "/form", nil)
+	request.AddCookie(csrfCookie[0])
+	request.Header.Set("X-CSRF-Token", "invalid")
+	engine.ServeHTTP(denied, request)
+	if denied.Code != http.StatusForbidden || strings.Contains(denied.Body.String(), csrfCookie[0].Value) {
+		t.Fatalf("invalid CSRF response = %d %q", denied.Code, denied.Body.String())
+	}
+}
+
+func TestCSRFFormTokenPreservesRequestBody(t *testing.T) {
+	secret := []byte("01234567890123456789012345678901")
+	engine := web.New()
+	engine.Use(middleware.CSRF(middleware.CSRFConfig{Secret: secret}))
+	if err := engine.GET("/form", func(c *web.Context) { _ = c.NoContent(http.StatusNoContent) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.POST("/form", func(c *web.Context) {
+		body, err := io.ReadAll(c.Request.Body)
+		if err != nil || string(body) != "csrf_token="+url.QueryEscape(tokenFromRequest(c.Request))+"&name=order" {
+			t.Fatalf("restored body = %q, err=%v", body, err)
+		}
+		_ = c.NoContent(http.StatusNoContent)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	get := httptest.NewRecorder()
+	engine.ServeHTTP(get, httptest.NewRequest(http.MethodGet, "/form", nil))
+	cookie := get.Result().Cookies()[0]
+	request := httptest.NewRequest(http.MethodPost, "/form", strings.NewReader("csrf_token="+url.QueryEscape(cookie.Value)+"&name=order"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.AddCookie(cookie)
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("form CSRF response = %d %q", recorder.Code, recorder.Body.String())
+	}
+}
+
+func tokenFromRequest(request *http.Request) string {
+	cookie, _ := request.Cookie("_csrf")
+	if cookie == nil {
+		return ""
+	}
+	return cookie.Value
+}
+
+func TestCSRFRejectsWeakConfiguration(t *testing.T) {
+	if _, err := middleware.NewCSRF(middleware.CSRFConfig{Secret: []byte("short")}); !errors.Is(err, middleware.ErrInvalidCSRFConfig) {
+		t.Fatalf("weak secret error = %v", err)
 	}
 }
