@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/lanwenhong/lgobase/web/binding"
 	"github.com/lanwenhong/lgobase/web/render"
 
 	"github.com/lanwenhong/lgobase/web/router"
@@ -18,6 +19,7 @@ type Engine struct {
 	routes    atomic.Value // stores *router.Table
 	templates atomic.Value // stores *render.TemplateSet
 	errors    atomic.Value // stores *errorHandlerBox
+	binding   atomic.Value // stores *binding.Config
 	routeMu   sync.Mutex
 	started   atomic.Bool
 }
@@ -38,6 +40,8 @@ func New() *Engine {
 	e.handlers.Store([]HandlerFunc(nil))
 	e.routes.Store(router.New())
 	e.errors.Store(&errorHandlerBox{handler: defaultErrorHandler})
+	config := binding.DefaultConfig()
+	e.binding.Store(&config)
 	return e
 }
 
@@ -179,6 +183,16 @@ func (e *Engine) SetErrorHandler(handler ErrorHandler) error {
 	return nil
 }
 
+// SetBindingConfig changes request binding limits and decoding behavior for
+// future requests. A zero Config uses secure defaults.
+func (e *Engine) SetBindingConfig(config binding.Config) error {
+	if e == nil {
+		return errors.New("web: nil engine")
+	}
+	e.binding.Store(&config)
+	return nil
+}
+
 func (e *Engine) templateSnapshot() *render.TemplateSet {
 	if e == nil {
 		return nil
@@ -203,6 +217,17 @@ func (e *Engine) errorHandler() ErrorHandler {
 
 func (e *Engine) writeError(c *Context, status int, code, message string) {
 	e.errorHandler()(c, status, code, message)
+}
+
+func (e *Engine) bindingConfig() binding.Config {
+	if e == nil {
+		return binding.DefaultConfig()
+	}
+	value := e.binding.Load()
+	if value == nil {
+		return binding.DefaultConfig()
+	}
+	return *value.(*binding.Config)
 }
 
 func (e *Engine) routeSnapshot() *router.Table {
@@ -239,6 +264,7 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			})
 			context := newContext(writer, request, chain)
 			context.setTemplates(e.templateSnapshot())
+			context.setBindingConfig(e.bindingConfig())
 			context.Next()
 			if !context.Written() {
 				e.writeError(context, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
@@ -250,6 +276,7 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		})
 		context := newContext(writer, request, chain)
 		context.setTemplates(e.templateSnapshot())
+		context.setBindingConfig(e.bindingConfig())
 		context.Next()
 		if !context.Written() {
 			e.writeError(context, http.StatusNotFound, "not_found", "route not found")
@@ -268,6 +295,7 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	context := newContext(writer, request, chain)
 	context.setParams(params)
 	context.setTemplates(e.templateSnapshot())
+	context.setBindingConfig(e.bindingConfig())
 	context.Next()
 	if context.Written() {
 		return

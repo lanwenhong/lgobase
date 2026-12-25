@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/lanwenhong/lgobase/web/binding"
 	"github.com/lanwenhong/lgobase/web/render"
 
 	"github.com/lanwenhong/lgobase/web/router"
@@ -45,6 +46,7 @@ type Context struct {
 	values    map[string]any
 	params    Params
 	templates *render.TemplateSet
+	binding   binding.Config
 	response  *responseWriter
 }
 
@@ -147,6 +149,38 @@ func (c *Context) setTemplates(templates *render.TemplateSet) {
 	if c != nil {
 		c.templates = templates
 	}
+}
+
+func (c *Context) setBindingConfig(config binding.Config) {
+	if c != nil {
+		c.binding = config
+	}
+}
+
+// Bind decodes the request according to its Content-Type and validates the
+// destination using its struct tags.
+func (c *Context) Bind(destination any) error {
+	if c == nil || c.Request == nil {
+		return ErrNilContext
+	}
+	pathValues := make(map[string]string, len(c.params))
+	for _, param := range c.params {
+		pathValues[param.Key] = param.Value
+	}
+	return binding.Bind(c.Request, pathValues, destination, c.binding)
+}
+
+// ShouldBind is an alias for Bind, following common HTTP framework usage.
+func (c *Context) ShouldBind(destination any) error {
+	return c.Bind(destination)
+}
+
+// ShouldBindJSON decodes and validates a JSON request body.
+func (c *Context) ShouldBindJSON(destination any) error {
+	if c == nil || c.Request == nil {
+		return ErrNilContext
+	}
+	return binding.BindJSON(c.Request, destination, c.binding)
 }
 
 // Header returns the response headers.

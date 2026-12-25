@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/lanwenhong/lgobase/web"
+	"github.com/lanwenhong/lgobase/web/binding"
 	"github.com/lanwenhong/lgobase/web/render"
 )
 
@@ -311,5 +313,60 @@ func TestEngineSetTemplatesRejectsNil(t *testing.T) {
 	}
 	if _, err := render.New(nil); !errors.Is(err, render.ErrNilTemplateSet) {
 		t.Fatalf("nil template set error = %v", err)
+	}
+}
+
+func TestContextShouldBindUsesRouteAndQueryValues(t *testing.T) {
+	type request struct {
+		ID   int64  `path:"id" validate:"gt=0"`
+		Name string `query:"name" validate:"required"`
+	}
+	engine := web.New()
+	if err := engine.GET("/users/:id", func(c *web.Context) {
+		var input request
+		if err := c.ShouldBind(&input); err != nil {
+			t.Fatalf("bind error = %v", err)
+		}
+		if err := c.JSON(http.StatusOK, input); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/users/9?name=alice", nil))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != `{"ID":9,"Name":"alice"}` {
+		t.Fatalf("response = %d %q", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestContextShouldBindJSONAndBindingConfig(t *testing.T) {
+	type inputRequest struct {
+		Name string `json:"name" validate:"required"`
+	}
+	engine := web.New()
+	if err := engine.SetBindingConfig(binding.Config{MaxBodyBytes: 8}); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.POST("/users", func(c *web.Context) {
+		var input inputRequest
+		if err := c.ShouldBindJSON(&input); err != nil {
+			if writeErr := c.Error(http.StatusBadRequest, "invalid_request", "invalid request"); writeErr != nil {
+				t.Fatal(writeErr)
+			}
+			return
+		}
+		if err := c.NoContent(http.StatusCreated); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/users", strings.NewReader(`{"name":"too-long"}`))
+	req.Header.Set("Content-Type", "application/json")
+	engine.ServeHTTP(recorder, req)
+	if recorder.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d", recorder.Code)
 	}
 }

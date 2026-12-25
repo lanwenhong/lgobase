@@ -1,0 +1,372 @@
+package binding
+
+import (
+	"bytes"
+	"encoding"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime"
+	"mime/multipart"
+	"net/http"
+	"net/url"
+	"reflect"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Bind chooses a decoder from Content-Type and binds path, query, header,
+// cookie, form, and JSON values into destination. destination must be a
+// non-nil pointer. Validation tags are checked after decoding.
+func Bind(request *http.Request, pathValues map[string]string, destination any, config Config) error {
+	config = config.normalize()
+	if err := validateDestination(destination); err != nil {
+		return err
+	}
+	contentType := ""
+	if request != nil {
+		contentType, _, _ = mime.ParseMediaType(request.Header.Get("Content-Type"))
+	}
+	var err error
+	switch contentType {
+	case "application/json", "text/json":
+		err = bindJSON(request, destination, config)
+		if err == nil {
+			err = bindExternal(request, pathValues, destination, config, true)
+		}
+	case "application/x-www-form-urlencoded", "multipart/form-data":
+		values, valuesErr := formValues(request, config)
+		if valuesErr != nil {
+			return valuesErr
+		}
+		err = bindValues(destination, request, pathValues, values, config)
+	default:
+		err = bindExternal(request, pathValues, destination, config, false)
+	}
+	if err != nil {
+		return err
+	}
+	return validate(destination)
+}
+
+// BindJSON decodes only a JSON request body and validates the result.
+func BindJSON(request *http.Request, destination any, config Config) error {
+	config = config.normalize()
+	if err := validateDestination(destination); err != nil {
+		return err
+	}
+	if err := bindJSON(request, destination, config); err != nil {
+		return err
+	}
+	return validate(destination)
+}
+
+func validateDestination(destination any) error {
+	if destination == nil {
+		return ErrInvalidDestination
+	}
+	value := reflect.ValueOf(destination)
+	if value.Kind() != reflect.Ptr || value.IsNil() {
+		return ErrInvalidDestination
+	}
+	return nil
+}
+
+func bindJSON(request *http.Request, destination any, config Config) error {
+	if request == nil || request.Body == nil {
+		return ErrEmptyBody
+	}
+	body, err := readBody(request.Body, config.MaxBodyBytes)
+	if err != nil {
+		return err
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return ErrEmptyBody
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if config.DisallowUnknownFields {
+		decoder.DisallowUnknownFields()
+	}
+	if err := decoder.Decode(destination); err != nil {
+		if strings.Contains(err.Error(), "unknown field") {
+			return ErrUnknownField
+		}
+		return ErrInvalidJSON
+	}
+	var extra any
+	if err := decoder.Decode(&extra); err != io.EOF {
+		return ErrInvalidJSON
+	}
+	return nil
+}
+
+func bindExternal(request *http.Request, pathValues map[string]string, destination any, config Config, jsonMode bool) error {
+	values := sourceValues{
+		query:  make(url.Values),
+		path:   pathValues,
+		header: make(url.Values),
+		cookie: make(url.Values),
+		form:   make(url.Values),
+	}
+	if request != nil {
+		values.query = request.URL.Query()
+		for key, items := range request.Header {
+			values.header[key] = append([]string(nil), items...)
+		}
+		for _, cookie := range request.Cookies() {
+			values.cookie.Add(cookie.Name, cookie.Value)
+		}
+	}
+	return bindValuesWithMode(destination, values, config, jsonMode)
+}
+
+type sourceValues struct {
+	query  url.Values
+	path   map[string]string
+	header url.Values
+	cookie url.Values
+	form   url.Values
+}
+
+func bindValues(destination any, request *http.Request, pathValues map[string]string, form url.Values, config Config) error {
+	values := sourceValues{query: make(url.Values), path: pathValues, header: make(url.Values), cookie: make(url.Values), form: form}
+	if request != nil {
+		values.query = request.URL.Query()
+		for key, items := range request.Header {
+			values.header[key] = append([]string(nil), items...)
+		}
+		for _, cookie := range request.Cookies() {
+			values.cookie.Add(cookie.Name, cookie.Value)
+		}
+	}
+	return bindValuesWithMode(destination, values, config, false)
+}
+
+func bindValuesWithMode(destination any, values sourceValues, config Config, jsonMode bool) error {
+	value := reflect.ValueOf(destination).Elem()
+	metadata := metadataFor(value.Type())
+	var fieldErrors Errors
+	for _, field := range metadata.fields {
+		if jsonMode && field.source == "" {
+			continue
+		}
+		items, ok := values.get(field.source, field.sourceName)
+		if !ok || len(items) == 0 {
+			continue
+		}
+		destinationField, valid := fieldByIndex(value, field.index, true)
+		if !valid || !destinationField.CanSet() {
+			continue
+		}
+		if err := setValue(destinationField, items, config); err != nil {
+			appendError(&fieldErrors, field.name, "type", "invalid field value")
+		}
+	}
+	if len(fieldErrors) > 0 {
+		return fieldErrors
+	}
+	return nil
+}
+
+func (v sourceValues) get(source, name string) ([]string, bool) {
+	if source == "" {
+		return nil, false
+	}
+	if source == "path" {
+		value, ok := v.path[name]
+		if !ok {
+			return nil, false
+		}
+		return []string{value}, true
+	}
+	var values url.Values
+	switch source {
+	case "query":
+		values = v.query
+	case "header":
+		values = v.header
+	case "cookie":
+		values = v.cookie
+	case "form":
+		values = v.form
+	default:
+		return nil, false
+	}
+	items, ok := values[name]
+	if !ok {
+		// HTTP header names are case insensitive.
+		for key, candidate := range values {
+			if strings.EqualFold(key, name) {
+				return candidate, true
+			}
+		}
+	}
+	return items, ok
+}
+
+func setValue(destination reflect.Value, items []string, config Config) error {
+	if destination.Kind() == reflect.Ptr {
+		if destination.IsNil() {
+			destination.Set(reflect.New(destination.Type().Elem()))
+		}
+		return setValue(destination.Elem(), items, config)
+	}
+	if destination.Type() == reflect.TypeOf(time.Time{}) {
+		parsed, err := parseTime(items[0], config)
+		if err != nil {
+			return err
+		}
+		destination.Set(reflect.ValueOf(parsed))
+		return nil
+	}
+	if destination.Type() == reflect.TypeOf(time.Duration(0)) {
+		parsed, err := time.ParseDuration(items[0])
+		if err != nil {
+			return err
+		}
+		destination.SetInt(int64(parsed))
+		return nil
+	}
+	if destination.CanAddr() {
+		if unmarshaler, ok := destination.Addr().Interface().(encoding.TextUnmarshaler); ok {
+			return unmarshaler.UnmarshalText([]byte(items[0]))
+		}
+	}
+	switch destination.Kind() {
+	case reflect.String:
+		destination.SetString(items[0])
+	case reflect.Bool:
+		parsed, err := strconv.ParseBool(items[0])
+		if err != nil {
+			return err
+		}
+		destination.SetBool(parsed)
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
+		parsed, err := strconv.ParseInt(items[0], 10, destination.Type().Bits())
+		if err != nil {
+			return err
+		}
+		destination.SetInt(parsed)
+	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
+		parsed, err := strconv.ParseUint(items[0], 10, destination.Type().Bits())
+		if err != nil {
+			return err
+		}
+		destination.SetUint(parsed)
+	case reflect.Float32, reflect.Float64:
+		parsed, err := strconv.ParseFloat(items[0], destination.Type().Bits())
+		if err != nil {
+			return err
+		}
+		destination.SetFloat(parsed)
+	case reflect.Slice:
+		if destination.Type().Elem().Kind() == reflect.Uint8 {
+			destination.SetBytes([]byte(items[0]))
+			return nil
+		}
+		result := reflect.MakeSlice(destination.Type(), 0, len(items))
+		for _, item := range items {
+			element := reflect.New(destination.Type().Elem()).Elem()
+			if err := setValue(element, []string{item}, config); err != nil {
+				return err
+			}
+			result = reflect.Append(result, element)
+		}
+		destination.Set(result)
+	case reflect.Array:
+		if len(items) != destination.Len() {
+			return fmt.Errorf("array length mismatch")
+		}
+		for index, item := range items {
+			if err := setValue(destination.Index(index), []string{item}, config); err != nil {
+				return err
+			}
+		}
+	default:
+		return ErrInvalidValue
+	}
+	return nil
+}
+
+func parseTime(value string, config Config) (time.Time, error) {
+	var last error
+	for _, layout := range parseTimeLayouts(config) {
+		parsed, err := time.Parse(layout, value)
+		if err == nil {
+			return parsed, nil
+		}
+		last = err
+	}
+	return time.Time{}, last
+}
+
+func readBody(reader io.Reader, maxBytes int64) ([]byte, error) {
+	body, err := io.ReadAll(io.LimitReader(reader, maxBytes+1))
+	if err != nil {
+		return nil, ErrInvalidValue
+	}
+	if int64(len(body)) > maxBytes {
+		return nil, ErrBodyTooLarge
+	}
+	return body, nil
+}
+
+func formValues(request *http.Request, config Config) (url.Values, error) {
+	if request == nil {
+		return make(url.Values), nil
+	}
+	values := request.URL.Query()
+	if request.Body == nil {
+		return values, nil
+	}
+	body, err := readBody(request.Body, config.MaxBodyBytes)
+	if err != nil {
+		return nil, err
+	}
+	contentType, params, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	if err != nil {
+		return nil, ErrInvalidValue
+	}
+	switch contentType {
+	case "application/x-www-form-urlencoded":
+		bodyValues, err := url.ParseQuery(string(body))
+		if err != nil {
+			return nil, ErrInvalidValue
+		}
+		mergeValues(values, bodyValues)
+	case "multipart/form-data":
+		boundary := params["boundary"]
+		if boundary == "" {
+			return nil, ErrInvalidValue
+		}
+		reader := multipart.NewReader(bytes.NewReader(body), boundary)
+		for {
+			part, nextErr := reader.NextPart()
+			if nextErr == io.EOF {
+				break
+			}
+			if nextErr != nil {
+				return nil, ErrInvalidValue
+			}
+			if part.FileName() != "" {
+				continue
+			}
+			value, readErr := io.ReadAll(io.LimitReader(part, config.MaxBodyBytes+1))
+			part.Close()
+			if readErr != nil || int64(len(value)) > config.MaxBodyBytes {
+				return nil, ErrBodyTooLarge
+			}
+			values.Add(part.FormName(), string(value))
+		}
+	}
+	return values, nil
+}
+
+func mergeValues(destination, source url.Values) {
+	for key, values := range source {
+		for _, value := range values {
+			destination.Add(key, value)
+		}
+	}
+}
