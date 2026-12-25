@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/lanwenhong/lgobase/orm"
 	"github.com/lanwenhong/lgobase/web/binding"
 	"github.com/lanwenhong/lgobase/web/render"
 
@@ -47,6 +48,8 @@ type Context struct {
 	params    Params
 	templates *render.TemplateSet
 	binding   binding.Config
+	db        *orm.DB
+	router    *orm.Router
 	response  *responseWriter
 }
 
@@ -181,6 +184,66 @@ func (c *Context) ShouldBindJSON(destination any) error {
 		return ErrNilContext
 	}
 	return binding.BindJSON(c.Request, destination, c.binding)
+}
+
+// SetDB injects an ORM database for the current request. It also places the
+// same object in Request.Context so lower-level helpers can retrieve it.
+func (c *Context) SetDB(db *orm.DB) {
+	if c == nil {
+		return
+	}
+	c.db = db
+	if c.Request != nil {
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), dbContextKey{}, db))
+	}
+}
+
+// DB returns the explicitly injected ORM database.
+func (c *Context) DB() (*orm.DB, bool) {
+	if c == nil || c.db == nil {
+		return nil, false
+	}
+	return c.db, true
+}
+
+// SetRouter injects an ORM read/write router for the current request.
+func (c *Context) SetRouter(router *orm.Router) {
+	if c == nil {
+		return
+	}
+	c.router = router
+	if c.Request != nil {
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), routerContextKey{}, router))
+	}
+}
+
+// Router returns the explicitly injected ORM read/write router.
+func (c *Context) Router() (*orm.Router, bool) {
+	if c == nil || c.router == nil {
+		return nil, false
+	}
+	return c.router, true
+}
+
+type dbContextKey struct{}
+type routerContextKey struct{}
+
+// DBFromContext retrieves an ORM database previously installed by SetDB.
+func DBFromContext(ctx context.Context) (*orm.DB, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	db, ok := ctx.Value(dbContextKey{}).(*orm.DB)
+	return db, ok && db != nil
+}
+
+// RouterFromContext retrieves an ORM router previously installed by SetRouter.
+func RouterFromContext(ctx context.Context) (*orm.Router, bool) {
+	if ctx == nil {
+		return nil, false
+	}
+	router, ok := ctx.Value(routerContextKey{}).(*orm.Router)
+	return router, ok && router != nil
 }
 
 // Header returns the response headers.
