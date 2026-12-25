@@ -1,0 +1,281 @@
+package web
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+)
+
+var (
+	ErrNilContext        = errors.New("web: nil context")
+	ErrResponseCommitted = errors.New("web: response already committed")
+)
+
+// Context carries the standard request, response writer, and handler chain
+// for one request. A Context belongs to a single request and must not be kept
+// after the handler returns.
+type Context struct {
+	Request *http.Request
+	Writer  http.ResponseWriter
+
+	handlers []HandlerFunc
+	index    int
+	values   map[string]any
+	response *responseWriter
+}
+
+func newContext(writer http.ResponseWriter, request *http.Request, handlers []HandlerFunc) *Context {
+	wrapped := &responseWriter{ResponseWriter: writer}
+	return &Context{
+		Request:  request,
+		Writer:   wrapped,
+		handlers: handlers,
+		index:    -1,
+		response: wrapped,
+	}
+}
+
+// Next executes the remaining handlers in registration order. A handler can
+// call Next to run downstream handlers before its post-processing logic.
+func (c *Context) Next() {
+	if c == nil || c.IsAborted() {
+		return
+	}
+	for c.index++; c.index < len(c.handlers); c.index++ {
+		c.handlers[c.index](c)
+		if c.IsAborted() {
+			return
+		}
+	}
+}
+
+// Abort stops the remaining handlers in the current chain.
+func (c *Context) Abort() {
+	if c != nil {
+		c.index = abortIndex
+	}
+}
+
+// IsAborted reports whether the current handler chain has been stopped.
+func (c *Context) IsAborted() bool {
+	return c == nil || c.index >= abortIndex
+}
+
+// RequestContext returns the standard Context attached to the request.
+func (c *Context) RequestContext() context.Context {
+	if c == nil || c.Request == nil {
+		return nil
+	}
+	return c.Request.Context()
+}
+
+// Set stores a request-scoped value.
+func (c *Context) Set(key string, value any) {
+	if c == nil {
+		return
+	}
+	if c.values == nil {
+		c.values = make(map[string]any)
+	}
+	c.values[key] = value
+}
+
+// Get reads a request-scoped value.
+func (c *Context) Get(key string) (any, bool) {
+	if c == nil || c.values == nil {
+		return nil, false
+	}
+	value, ok := c.values[key]
+	return value, ok
+}
+
+// Header returns the response headers.
+func (c *Context) Header() http.Header {
+	if c == nil || c.Writer == nil {
+		return nil
+	}
+	return c.Writer.Header()
+}
+
+// Status writes the response status code if no status has been written yet.
+func (c *Context) Status(code int) {
+	if c == nil || c.Writer == nil {
+		return
+	}
+	c.Writer.WriteHeader(code)
+}
+
+// Written reports whether the response status or body has been written.
+func (c *Context) Written() bool {
+	return c != nil && c.response != nil && c.response.wroteHeader
+}
+
+// StatusCode returns the status code observed by the response wrapper.
+func (c *Context) StatusCode() int {
+	if c == nil || c.response == nil {
+		return 0
+	}
+	return c.response.status
+}
+
+// Write writes response bytes and commits status 200 when needed.
+func (c *Context) Write(body []byte) (int, error) {
+	if c == nil || c.Writer == nil {
+		return 0, ErrNilContext
+	}
+	return c.Writer.Write(body)
+}
+
+// JSON encodes a value and writes it with the supplied status code.
+func (c *Context) JSON(status int, value any) error {
+	if c == nil || c.Writer == nil {
+		return ErrNilContext
+	}
+	if c.Written() {
+		return ErrResponseCommitted
+	}
+	body, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	c.Header().Set("Content-Type", "application/json; charset=utf-8")
+	c.Status(status)
+	if status == http.StatusNoContent || status == http.StatusNotModified || (c.Request != nil && c.Request.Method == http.MethodHead) {
+		return nil
+	}
+	_, err = c.Write(body)
+	return err
+}
+
+// String writes a plain text response.
+func (c *Context) String(status int, value string) error {
+	if c == nil || c.Writer == nil {
+		return ErrNilContext
+	}
+	if c.Written() {
+		return ErrResponseCommitted
+	}
+	c.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	c.Status(status)
+	if status == http.StatusNoContent || status == http.StatusNotModified || (c.Request != nil && c.Request.Method == http.MethodHead) {
+		return nil
+	}
+	_, err := c.Write([]byte(value))
+	return err
+}
+
+// NoContent commits a response without a body.
+func (c *Context) NoContent(status int) error {
+	if c == nil || c.Writer == nil {
+		return ErrNilContext
+	}
+	if c.Written() {
+		return ErrResponseCommitted
+	}
+	c.Status(status)
+	return nil
+}
+
+// ErrorResponse is the default JSON error shape.
+type ErrorResponse struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// Error writes an error using the default JSON error shape.
+func (c *Context) Error(status int, code, message string) error {
+	return c.JSON(status, ErrorResponse{Code: code, Message: message})
+}
+
+type responseWriter struct {
+	http.ResponseWriter
+	status      int
+	wroteHeader bool
+	bytes       int
+}
+
+func (w *responseWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.status = status
+	w.wroteHeader = true
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *responseWriter) Write(body []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	n, err := w.ResponseWriter.Write(body)
+	w.bytes += n
+	return n, err
+}
+
+// WriteString preserves the optimized string-write path exposed by several
+// standard-library response writers.
+func (w *responseWriter) WriteString(body string) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if writer, ok := w.ResponseWriter.(io.StringWriter); ok {
+		n, err := writer.WriteString(body)
+		w.bytes += n
+		return n, err
+	}
+	return w.Write([]byte(body))
+}
+
+// ReadFrom preserves io.Copy's optimized path when the underlying writer
+// provides one.
+func (w *responseWriter) ReadFrom(reader io.Reader) (int64, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if source, ok := w.ResponseWriter.(io.ReaderFrom); ok {
+		n, err := source.ReadFrom(reader)
+		w.bytes += int(n)
+		return n, err
+	}
+	n, err := io.Copy(w.ResponseWriter, reader)
+	w.bytes += int(n)
+	return n, err
+}
+
+// Flush forwards streaming responses to the underlying writer.
+func (w *responseWriter) Flush() {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+// Hijack forwards connection upgrades to writers that support them.
+func (w *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	hijacker, ok := w.ResponseWriter.(http.Hijacker)
+	if !ok {
+		return nil, nil, errors.New("web: hijacking is not supported")
+	}
+	return hijacker.Hijack()
+}
+
+// Push forwards HTTP/2 server push when the underlying writer supports it.
+func (w *responseWriter) Push(target string, options *http.PushOptions) error {
+	pusher, ok := w.ResponseWriter.(http.Pusher)
+	if !ok {
+		return http.ErrNotSupported
+	}
+	return pusher.Push(target, options)
+}
+
+// Unwrap lets http.ResponseController access optional capabilities of the
+// underlying response writer.
+func (w *responseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}

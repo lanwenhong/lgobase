@@ -1,0 +1,150 @@
+package web_test
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"testing"
+
+	"github.com/lanwenhong/lgobase/web"
+)
+
+func TestEngineImplementsHTTPHandler(t *testing.T) {
+	var _ http.Handler = web.New()
+}
+
+func TestEngineRunsHandlersInOrder(t *testing.T) {
+	engine := web.New()
+	var order []string
+	engine.Use(func(c *web.Context) {
+		order = append(order, "before")
+		c.Next()
+		order = append(order, "after")
+	}, func(c *web.Context) {
+		order = append(order, "handler")
+		if err := c.String(http.StatusOK, "ok"); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	engine.ServeHTTP(recorder, request)
+
+	if !reflect.DeepEqual(order, []string{"before", "handler", "after"}) {
+		t.Fatalf("handler order = %#v", order)
+	}
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "ok" {
+		t.Fatalf("response = %d %q", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestContextAbortStopsRemainingHandlers(t *testing.T) {
+	engine := web.New()
+	called := false
+	engine.Use(func(c *web.Context) {
+		c.Abort()
+		if err := c.Error(http.StatusUnauthorized, "unauthorized", "login required"); err != nil {
+			t.Fatal(err)
+		}
+	}, func(c *web.Context) {
+		called = true
+	})
+
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	if called {
+		t.Fatal("aborted handler chain continued")
+	}
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d", recorder.Code)
+	}
+	if got := recorder.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+		t.Fatalf("content type = %q", got)
+	}
+}
+
+func TestContextCarriesRequestContextAndValues(t *testing.T) {
+	type contextKey string
+	requestContext := context.WithValue(context.Background(), contextKey("trace"), "trace-1")
+	request := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(requestContext)
+	engine := web.New()
+	engine.Use(func(c *web.Context) {
+		if got := c.RequestContext().Value(contextKey("trace")); got != "trace-1" {
+			t.Fatalf("request context value = %v", got)
+		}
+		c.Set("user_id", int64(7))
+		value, ok := c.Get("user_id")
+		if !ok || value != int64(7) {
+			t.Fatalf("context value = %v, %v", value, ok)
+		}
+		if err := c.NoContent(http.StatusNoContent); err != nil {
+			t.Fatal(err)
+		}
+	})
+
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent || recorder.Body.Len() != 0 {
+		t.Fatalf("response = %d %q", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestEngineDefaultsToJSONNotFound(t *testing.T) {
+	engine := web.New()
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/missing", nil))
+
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d", recorder.Code)
+	}
+	if recorder.Header().Get("Content-Type") != "application/json; charset=utf-8" {
+		t.Fatalf("content type = %q", recorder.Header().Get("Content-Type"))
+	}
+	if recorder.Body.String() != `{"code":"not_found","message":"route not found"}` {
+		t.Fatalf("body = %q", recorder.Body.String())
+	}
+}
+
+func TestResponseCannotBeWrittenTwice(t *testing.T) {
+	engine := web.New()
+	engine.Use(func(c *web.Context) {
+		if err := c.String(http.StatusOK, "first"); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.String(http.StatusCreated, "second"); !errors.Is(err, web.ErrResponseCommitted) {
+			t.Fatalf("second response error = %v", err)
+		}
+	})
+
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "first" {
+		t.Fatalf("response = %d %q", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestResponseWriterPreservesStandardCapabilities(t *testing.T) {
+	engine := web.New()
+	engine.Use(func(c *web.Context) {
+		flusher, ok := c.Writer.(http.Flusher)
+		if !ok {
+			t.Fatal("response writer does not implement http.Flusher")
+		}
+		if writer, ok := c.Writer.(interface{ WriteString(string) (int, error) }); !ok {
+			t.Fatal("response writer does not implement WriteString")
+		} else if _, err := writer.WriteString("stream"); err != nil {
+			t.Fatal(err)
+		}
+		flusher.Flush()
+	})
+
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "stream" {
+		t.Fatalf("response = %d %q", recorder.Code, recorder.Body.String())
+	}
+}

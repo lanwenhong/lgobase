@@ -71,8 +71,6 @@ type HandlerFunc func(*Context)
 
 func New() *Engine
 func (e *Engine) ServeHTTP(http.ResponseWriter, *http.Request)
-func (e *Engine) GET(path string, handlers ...HandlerFunc)
-func (e *Engine) POST(path string, handlers ...HandlerFunc)
 func (e *Engine) Use(handlers ...HandlerFunc)
 ```
 
@@ -81,7 +79,8 @@ func (e *Engine) Use(handlers ...HandlerFunc)
 - 可以直接传给 `http.Server.Handler`。
 - Handler 中可以读取原始 Request Context。
 - Context 不能在请求结束后继续使用内部可复用状态。
-- 空处理器、重复注册和非法路径在注册阶段返回明确错误。
+- P0.1 不注册路由，未匹配请求返回统一的 JSON 404。路由方法和路径校验在 P0.2 实现。
+- 空处理器在启动配置阶段直接拒绝。
 
 ### P0.2 · 路由树
 
