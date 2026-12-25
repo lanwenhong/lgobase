@@ -118,6 +118,17 @@ func (c *Context) RequestContext() context.Context {
 	return c.Request.Context()
 }
 
+// Hijack transfers the underlying connection to a WebSocket or other protocol
+// adapter. The HTTP handler must finish its HTTP response before hijacking.
+// Protocol framing and handshake validation remain the responsibility of the
+// selected adapter.
+func (c *Context) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	if c == nil || c.Writer == nil {
+		return nil, nil, ErrNilContext
+	}
+	return http.NewResponseController(c.Writer).Hijack()
+}
+
 // Set stores a request-scoped value.
 func (c *Context) Set(key string, value any) {
 	if c == nil {

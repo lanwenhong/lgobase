@@ -89,6 +89,10 @@ func (w *gzipResponseWriter) finish() {
 	}
 }
 
+func (w *gzipResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
 func (w *gzipResponseWriter) shouldCompress(status int) bool {
 	if w.request == nil || status < 200 || status == http.StatusNoContent || status == http.StatusNotModified || w.Header().Get("Content-Encoding") != "" {
 		return false

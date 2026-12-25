@@ -691,3 +691,20 @@ func TestMultipartFormPreservesFormForBinding(t *testing.T) {
 		t.Fatalf("multipart form response = %d", recorder.Code)
 	}
 }
+
+func TestContextHijackUsesStandardResponseController(t *testing.T) {
+	engine := web.New()
+	if err := engine.GET("/ws", func(c *web.Context) {
+		if _, _, err := c.Hijack(); err == nil {
+			t.Fatalf("hijack error = %v", err)
+		}
+		_ = c.NoContent(http.StatusNotImplemented)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/ws", nil))
+	if recorder.Code != http.StatusNotImplemented {
+		t.Fatalf("hijack fallback response = %d", recorder.Code)
+	}
+}

@@ -204,3 +204,20 @@ _ = engine.SetRenderer(render.RendererFunc(func(name string, data any) ([]byte, 
     return renderWithApplicationEngine(name, data)
 }))
 ```
+
+## WebSocket 边界
+
+`Context.Hijack` 只负责通过标准 `http.ResponseController` 转移底层连接，WebSocket 握手、
+帧解析、Origin 校验和关闭流程交给选定的协议库。这样 HTTP 路由和中间件仍然可以复用，核心
+不会引入固定的 WebSocket 实现。
+
+```go
+engine.GET("/ws", func(c *web.Context) {
+    connection, buffered, err := c.Hijack()
+    if err != nil {
+        _ = c.Error(http.StatusNotImplemented, "upgrade_unavailable", "connection upgrade unavailable")
+        return
+    }
+    serveWebSocket(connection, buffered)
+})
+```
