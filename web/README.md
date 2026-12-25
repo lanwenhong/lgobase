@@ -118,3 +118,18 @@ engine.Use(middleware.RateLimit(middleware.RateLimitConfig{
 部署在受信反向代理后时，应用可以显式提供 `Key`，并使用 `web/server.ClientIP` 配合已经
 解析好的受信代理网段。框架不会自动信任转发头。`MaxKeys` 用于限制内存中的客户端键数量，
 新键无法进入满的窗口时返回 503。
+
+## IP 访问控制
+
+`IPAccess` 支持 IPv4、IPv6、单个地址和 CIDR。deny 列表优先于 allow 列表，默认只解析
+TCP 直接对端地址。配置 allow 列表后，未匹配的地址会返回 403。
+
+```go
+engine.Use(middleware.IPAccess(middleware.IPAccessConfig{
+    Allow: []string{"10.0.0.0/8", "2001:db8::/32"},
+    Deny:  []string{"10.10.10.10"},
+}))
+```
+
+反向代理场景应通过 `IP` 函数显式调用 `web/server.ClientIP`，并传入受信代理网段。框架
+不会把 `X-Forwarded-For` 自动当成客户端地址。

@@ -3,6 +3,7 @@ package middleware_test
 import (
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -398,5 +399,56 @@ func TestRateLimitCustomKeyAndCapacity(t *testing.T) {
 func TestRateLimitRejectsInvalidConfiguration(t *testing.T) {
 	if _, err := middleware.NewRateLimit(middleware.RateLimitConfig{Limit: 0, Window: time.Minute}); !errors.Is(err, middleware.ErrInvalidRateLimitConfig) {
 		t.Fatalf("invalid rate limit error = %v", err)
+	}
+}
+
+func TestIPAccessAllowDenyAndPrecedence(t *testing.T) {
+	engine := web.New()
+	engine.Use(middleware.IPAccess(middleware.IPAccessConfig{
+		Allow: []string{"192.0.2.0/24"},
+		Deny:  []string{"192.0.2.10"},
+	}))
+	if err := engine.GET("/private", func(c *web.Context) { _ = c.NoContent(http.StatusNoContent) }); err != nil {
+		t.Fatal(err)
+	}
+	for remote, want := range map[string]int{
+		"192.0.2.9:1234":    http.StatusNoContent,
+		"192.0.2.10:1234":   http.StatusForbidden,
+		"198.51.100.4:1234": http.StatusForbidden,
+	} {
+		request := httptest.NewRequest(http.MethodGet, "/private", nil)
+		request.RemoteAddr = remote
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		if recorder.Code != want {
+			t.Fatalf("remote %q status = %d, want %d", remote, recorder.Code, want)
+		}
+	}
+}
+
+func TestIPAccessUsesExplicitIPResolver(t *testing.T) {
+	engine := web.New()
+	engine.Use(middleware.IPAccess(middleware.IPAccessConfig{
+		Allow: []string{"203.0.113.0/24"},
+		IP: func(request *http.Request) net.IP {
+			return net.ParseIP(request.Header.Get("X-Test-Client-IP"))
+		},
+	}))
+	if err := engine.GET("/private", func(c *web.Context) { _ = c.NoContent(http.StatusNoContent) }); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/private", nil)
+	request.RemoteAddr = "198.51.100.5:1234"
+	request.Header.Set("X-Test-Client-IP", "203.0.113.8")
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("custom resolver status = %d", recorder.Code)
+	}
+}
+
+func TestIPAccessRejectsInvalidNetwork(t *testing.T) {
+	if _, err := middleware.NewIPAccess(middleware.IPAccessConfig{Allow: []string{"not-an-ip"}}); !errors.Is(err, middleware.ErrInvalidIPAccessConfig) {
+		t.Fatalf("invalid IP access error = %v", err)
 	}
 }
