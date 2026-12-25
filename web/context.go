@@ -167,6 +167,14 @@ func (c *Context) StatusCode() int {
 	return c.response.status
 }
 
+// BytesWritten returns the number of response bytes sent to the client.
+func (c *Context) BytesWritten() int {
+	if c == nil || c.response == nil {
+		return 0
+	}
+	return c.response.bytes
+}
+
 // Write writes response bytes and commits status 200 when needed.
 func (c *Context) Write(body []byte) (int, error) {
 	if c == nil || c.Writer == nil {
