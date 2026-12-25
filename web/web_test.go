@@ -319,6 +319,30 @@ func TestEngineSetTemplatesRejectsNil(t *testing.T) {
 	}
 }
 
+func TestEngineAcceptsCustomRenderer(t *testing.T) {
+	engine := web.New()
+	if err := engine.SetRenderer(render.RendererFunc(func(name string, data any) ([]byte, error) {
+		if name != "dashboard" || data.(string) != "alice" {
+			t.Fatalf("renderer input = %q %#v", name, data)
+		}
+		return []byte("custom dashboard"), nil
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.GET("/dashboard", func(c *web.Context) {
+		if err := c.HTML(http.StatusOK, "dashboard", "alice"); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/dashboard", nil))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "custom dashboard" {
+		t.Fatalf("custom renderer response = %d %q", recorder.Code, recorder.Body.String())
+	}
+}
+
 func TestContextShouldBindUsesRouteAndQueryValues(t *testing.T) {
 	type request struct {
 		ID   int64  `path:"id" validate:"gt=0"`

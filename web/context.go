@@ -47,7 +47,7 @@ type Context struct {
 	index         int
 	values        map[string]any
 	params        Params
-	templates     *render.TemplateSet
+	renderer      render.Renderer
 	binding       binding.Config
 	db            *orm.DB
 	router        *orm.Router
@@ -170,7 +170,13 @@ func (c *Context) setParams(params Params) {
 
 func (c *Context) setTemplates(templates *render.TemplateSet) {
 	if c != nil {
-		c.templates = templates
+		c.renderer = templates
+	}
+}
+
+func (c *Context) setRenderer(renderer render.Renderer) {
+	if c != nil {
+		c.renderer = renderer
 	}
 }
 
@@ -359,10 +365,10 @@ func (c *Context) HTML(status int, name string, value any) error {
 	if c.Written() {
 		return ErrResponseCommitted
 	}
-	if c.templates == nil {
+	if c.renderer == nil {
 		return ErrTemplatesNotConfigured
 	}
-	body, err := c.templates.Execute(name, value)
+	body, err := c.renderer.Execute(name, value)
 	if err != nil {
 		return err
 	}

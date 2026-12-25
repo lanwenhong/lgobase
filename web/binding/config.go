@@ -28,6 +28,20 @@ type Config struct {
 	// TimeLayouts are tried after time.RFC3339. The layouts are copied before
 	// use and are never read from request input.
 	TimeLayouts []string
+	// Validator replaces the built-in validate-tag checker when provided.
+	Validator Validator
+}
+
+// Validator validates a bound destination after decoding.
+type Validator interface {
+	Validate(any) error
+}
+
+// ValidatorFunc adapts a function to Validator.
+type ValidatorFunc func(any) error
+
+func (f ValidatorFunc) Validate(value any) error {
+	return f(value)
 }
 
 const DefaultMaxBodyBytes int64 = 1 << 20

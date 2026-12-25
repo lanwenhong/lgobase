@@ -204,7 +204,7 @@ P0 稳定后再实现以下能力。
 5. [x] gzip 响应压缩，按 Content-Type 和客户端能力选择。Brotli 保留为后续可选扩展。
 6. [x] 结构化访问日志、慢请求日志、指标和 trace 注入。
 7. WebSocket 适配器，保持与标准 HTTP Handler 的边界清晰。
-8. 可插拔 Validator 和 Renderer，不把具体第三方库写死在核心接口。
+8. [x] 可插拔 Validator 和 Renderer，不把具体第三方库写死在核心接口。
 9. OpenAPI 描述生成，作为独立工具，不进入请求热路径。
 
 ## 6. P2 功能

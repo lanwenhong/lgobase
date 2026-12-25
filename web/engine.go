@@ -17,7 +17,7 @@ import (
 type Engine struct {
 	handlers  atomic.Value // stores []HandlerFunc
 	routes    atomic.Value // stores *router.Table
-	templates atomic.Value // stores *render.TemplateSet
+	templates atomic.Value // stores *rendererBox
 	errors    atomic.Value // stores *errorHandlerBox
 	binding   atomic.Value // stores *binding.Config
 	routeMu   sync.Mutex
@@ -30,6 +30,10 @@ type ErrorHandler func(*Context, int, string, string)
 
 type errorHandlerBox struct {
 	handler ErrorHandler
+}
+
+type rendererBox struct {
+	renderer render.Renderer
 }
 
 var _ http.Handler = (*Engine)(nil)
@@ -172,8 +176,7 @@ func (e *Engine) LoadTemplates(pattern string) error {
 	if err != nil {
 		return err
 	}
-	e.templates.Store(templates)
-	return nil
+	return e.SetTemplates(templates)
 }
 
 // SetTemplates installs an already parsed template set.
@@ -184,7 +187,20 @@ func (e *Engine) SetTemplates(templates *render.TemplateSet) error {
 	if templates == nil {
 		return ErrTemplatesNotConfigured
 	}
-	e.templates.Store(templates)
+	e.templates.Store(&rendererBox{renderer: templates})
+	return nil
+}
+
+// SetRenderer installs a custom renderer that returns fully rendered response
+// bytes. The renderer must be safe for concurrent request execution.
+func (e *Engine) SetRenderer(renderer render.Renderer) error {
+	if e == nil {
+		return errors.New("web: nil engine")
+	}
+	if renderer == nil {
+		return ErrTemplatesNotConfigured
+	}
+	e.templates.Store(&rendererBox{renderer: renderer})
 	return nil
 }
 
@@ -211,7 +227,7 @@ func (e *Engine) SetBindingConfig(config binding.Config) error {
 	return nil
 }
 
-func (e *Engine) templateSnapshot() *render.TemplateSet {
+func (e *Engine) templateSnapshot() render.Renderer {
 	if e == nil {
 		return nil
 	}
@@ -219,7 +235,7 @@ func (e *Engine) templateSnapshot() *render.TemplateSet {
 	if value == nil {
 		return nil
 	}
-	return value.(*render.TemplateSet)
+	return value.(*rendererBox).renderer
 }
 
 func (e *Engine) errorHandler() ErrorHandler {
@@ -282,7 +298,7 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			})
 			context := newContext(writer, request, chain)
 			defer context.cleanup()
-			context.setTemplates(e.templateSnapshot())
+			context.setRenderer(e.templateSnapshot())
 			context.setBindingConfig(e.bindingConfig())
 			context.Next()
 			if !context.Written() {
@@ -295,7 +311,7 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		})
 		context := newContext(writer, request, chain)
 		defer context.cleanup()
-		context.setTemplates(e.templateSnapshot())
+		context.setRenderer(e.templateSnapshot())
 		context.setBindingConfig(e.bindingConfig())
 		context.Next()
 		if !context.Written() {
@@ -315,7 +331,7 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	context := newContext(writer, request, chain)
 	defer context.cleanup()
 	context.setParams(params)
-	context.setTemplates(e.templateSnapshot())
+	context.setRenderer(e.templateSnapshot())
 	context.setBindingConfig(e.bindingConfig())
 	context.Next()
 	if context.Written() {

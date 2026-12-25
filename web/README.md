@@ -182,3 +182,25 @@ snapshot := metrics.Snapshot()
 
 已有的 `middleware.Logger` 负责常规访问日志，`middleware.TraceContext` 负责 trace_id、
 client_service 和 trace_depth 的请求上下文注入。
+
+## 可插拔校验器和渲染器
+
+绑定配置可以替换默认的 `validate` 标签校验器。自定义校验器只接收已经完成类型转换的
+目标值，不会参与 SQL 拼接。
+
+```go
+config := binding.DefaultConfig()
+config.Validator = binding.ValidatorFunc(func(value any) error {
+    return validateWithApplicationRules(value)
+})
+_ = engine.SetBindingConfig(config)
+```
+
+`SetRenderer` 接收一个只返回渲染字节的实现。默认的 `html/template` 仍然负责 HTML 转义，
+自定义实现应在应用启动时创建并保证并发安全。
+
+```go
+_ = engine.SetRenderer(render.RendererFunc(func(name string, data any) ([]byte, error) {
+    return renderWithApplicationEngine(name, data)
+}))
+```

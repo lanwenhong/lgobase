@@ -47,7 +47,7 @@ func Bind(request *http.Request, pathValues map[string]string, destination any, 
 	if err != nil {
 		return err
 	}
-	return validate(destination)
+	return validateBound(destination, config)
 }
 
 // BindJSON decodes only a JSON request body and validates the result.
@@ -58,6 +58,13 @@ func BindJSON(request *http.Request, destination any, config Config) error {
 	}
 	if err := bindJSON(request, destination, config); err != nil {
 		return err
+	}
+	return validateBound(destination, config)
+}
+
+func validateBound(destination any, config Config) error {
+	if config.Validator != nil {
+		return config.Validator.Validate(destination)
 	}
 	return validate(destination)
 }

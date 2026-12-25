@@ -139,3 +139,20 @@ func TestBindErrorsDoNotEchoSubmittedValues(t *testing.T) {
 		t.Fatalf("unsafe binding error = %v", err)
 	}
 }
+
+func TestBindUsesCustomValidator(t *testing.T) {
+	called := false
+	config := binding.DefaultConfig()
+	config.Validator = binding.ValidatorFunc(func(value any) error {
+		called = true
+		return errors.New("custom validation failed")
+	})
+	req := httptest.NewRequest(http.MethodGet, "/?name=alice", nil)
+	var destination struct {
+		Name string `query:"name"`
+	}
+	err := binding.Bind(req, nil, &destination, config)
+	if !called || err == nil || err.Error() != "custom validation failed" {
+		t.Fatalf("custom validator called=%v error=%v", called, err)
+	}
+}
