@@ -139,6 +139,9 @@ engine.Use(middleware.IPAccess(middleware.IPAccessConfig{
 lgobase 与 Gin 的可重复对比结果记录在 [`PERFORMANCE.md`](PERFORMANCE.md)。当前结果中 Gin
 仍然更快，测试命令和公平对照条件也一并记录在文档中。
 
+逐项优化计划记录在 [`OPTIMIZATION_PLAN.md`](OPTIMIZATION_PLAN.md)，每次只改一个编号并重新
+运行相同 benchmark。
+
 ## 文件上传
 
 `Context.FormFile` 解析 multipart 文件时遵守绑定配置中的 `MaxBodyBytes`，并在请求结束时
