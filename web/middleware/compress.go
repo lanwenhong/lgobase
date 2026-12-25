@@ -1,0 +1,127 @@
+package middleware
+
+import (
+	"compress/gzip"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/lanwenhong/lgobase/web"
+)
+
+// Gzip enables gzip compression for eligible responses when the client
+// advertises support. It keeps status and byte accounting in web.Context by
+// writing through the original response writer.
+func Gzip() web.HandlerFunc {
+	return func(c *web.Context) {
+		if c == nil || c.Request == nil || c.Writer == nil || c.Request.Method == http.MethodHead || c.Request.Header.Get("Upgrade") != "" || !acceptsGzip(c.Request.Header.Get("Accept-Encoding")) {
+			if c != nil {
+				c.Next()
+			}
+			return
+		}
+		original := c.Writer
+		compressed := &gzipResponseWriter{ResponseWriter: original, request: c.Request}
+		c.Writer = compressed
+		defer func() {
+			compressed.finish()
+			c.Writer = original
+		}()
+		c.Next()
+	}
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	request     *http.Request
+	gzipWriter  *gzip.Writer
+	status      int
+	wroteHeader bool
+	compress    bool
+}
+
+func (w *gzipResponseWriter) WriteHeader(status int) {
+	if w.wroteHeader {
+		return
+	}
+	w.wroteHeader = true
+	w.status = status
+	w.compress = w.shouldCompress(status)
+	if w.compress {
+		w.Header().Del("Content-Length")
+		w.Header().Set("Content-Encoding", "gzip")
+		addVary(w.Header(), "Accept-Encoding")
+	}
+	w.ResponseWriter.WriteHeader(status)
+}
+
+func (w *gzipResponseWriter) Write(body []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if !w.compress {
+		return w.ResponseWriter.Write(body)
+	}
+	if w.gzipWriter == nil {
+		w.gzipWriter = gzip.NewWriter(w.ResponseWriter)
+	}
+	return w.gzipWriter.Write(body)
+}
+
+func (w *gzipResponseWriter) Flush() {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if w.compress {
+		if w.gzipWriter == nil {
+			w.gzipWriter = gzip.NewWriter(w.ResponseWriter)
+		}
+		_ = w.gzipWriter.Flush()
+	}
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *gzipResponseWriter) finish() {
+	if w.gzipWriter != nil {
+		_ = w.gzipWriter.Close()
+	}
+}
+
+func (w *gzipResponseWriter) shouldCompress(status int) bool {
+	if w.request == nil || status < 200 || status == http.StatusNoContent || status == http.StatusNotModified || w.Header().Get("Content-Encoding") != "" {
+		return false
+	}
+	contentType := strings.ToLower(strings.TrimSpace(strings.Split(w.Header().Get("Content-Type"), ";")[0]))
+	switch contentType {
+	case "", "text/html", "text/plain", "text/css", "application/json", "application/javascript", "application/xml", "text/xml", "image/svg+xml", "application/x-www-form-urlencoded":
+		return true
+	default:
+		return strings.HasPrefix(contentType, "text/")
+	}
+}
+
+func acceptsGzip(value string) bool {
+	for _, item := range strings.Split(value, ",") {
+		parts := strings.Split(item, ";")
+		coding := strings.TrimSpace(strings.ToLower(parts[0]))
+		if coding != "gzip" && coding != "*" {
+			continue
+		}
+		quality := 1.0
+		for _, parameter := range parts[1:] {
+			parameter = strings.TrimSpace(parameter)
+			if strings.HasPrefix(parameter, "q=") {
+				parsed, err := strconv.ParseFloat(strings.TrimSpace(parameter[2:]), 64)
+				if err != nil || parsed < 0 {
+					quality = 0
+				} else {
+					quality = parsed
+				}
+			}
+		}
+		return quality > 0
+	}
+	return false
+}

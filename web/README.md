@@ -156,3 +156,13 @@ engine.POST("/upload", func(c *web.Context) {
 ```
 
 上传大小应通过 `SetBindingConfig` 配置。客户端文件名不应直接作为授权判断或最终存储路径。
+
+## gzip 压缩
+
+`middleware.Gzip` 只在客户端声明支持 gzip、响应内容类型适合压缩且响应尚未编码时启用。
+它会设置 `Content-Encoding: gzip` 和 `Vary: Accept-Encoding`，并跳过 HEAD、204、304 和升级
+连接。压缩通过原始响应写入器完成，Context 的状态码和写入字节统计仍然有效。
+
+```go
+engine.Use(middleware.Gzip())
+```

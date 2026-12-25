@@ -201,7 +201,7 @@ P0 稳定后再实现以下能力。
 2. [x] 静态文件、目录索引关闭、缓存头和安全路径校验。
 3. CORS、CSRF、限流和 IP 访问控制中间件。
 4. [x] multipart 文件上传、文件大小限制、临时文件清理和文件名安全校验。
-5. gzip 或 Brotli 响应压缩，按 Content-Type 和客户端能力选择。
+5. [x] gzip 响应压缩，按 Content-Type 和客户端能力选择。Brotli 保留为后续可选扩展。
 6. 结构化访问日志、慢请求日志、指标和 trace 注入。
 7. WebSocket 适配器，保持与标准 HTTP Handler 的边界清晰。
 8. 可插拔 Validator 和 Renderer，不把具体第三方库写死在核心接口。

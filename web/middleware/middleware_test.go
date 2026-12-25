@@ -1,6 +1,8 @@
 package middleware_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"errors"
 	"io"
 	"net"
@@ -450,5 +452,60 @@ func TestIPAccessUsesExplicitIPResolver(t *testing.T) {
 func TestIPAccessRejectsInvalidNetwork(t *testing.T) {
 	if _, err := middleware.NewIPAccess(middleware.IPAccessConfig{Allow: []string{"not-an-ip"}}); !errors.Is(err, middleware.ErrInvalidIPAccessConfig) {
 		t.Fatalf("invalid IP access error = %v", err)
+	}
+}
+
+func TestGzipCompressesEligibleResponses(t *testing.T) {
+	engine := web.New()
+	engine.Use(middleware.Gzip())
+	if err := engine.GET("/data", func(c *web.Context) {
+		_ = c.String(http.StatusOK, strings.Repeat("compressible response ", 40))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/data", nil)
+	request.Header.Set("Accept-Encoding", "br, gzip;q=0.8")
+	engine.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusOK || recorder.Header().Get("Content-Encoding") != "gzip" || recorder.Header().Get("Vary") != "Accept-Encoding" {
+		t.Fatalf("gzip headers = %d %#v", recorder.Code, recorder.Header())
+	}
+	reader, err := gzip.NewReader(bytes.NewReader(recorder.Body.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = reader.Close()
+	if string(decoded) != strings.Repeat("compressible response ", 40) {
+		t.Fatalf("decoded body = %q", decoded)
+	}
+}
+
+func TestGzipSkipsUnsupportedEncodingAndContent(t *testing.T) {
+	engine := web.New()
+	engine.Use(middleware.Gzip())
+	if err := engine.GET("/plain", func(c *web.Context) { _ = c.String(http.StatusOK, "plain") }); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.GET("/image", func(c *web.Context) {
+		c.Header().Set("Content-Type", "image/png")
+		_, _ = c.Write([]byte("binary"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.GET("/empty", func(c *web.Context) { _ = c.NoContent(http.StatusNoContent) }); err != nil {
+		t.Fatal(err)
+	}
+	for path, accept := range map[string]string{"/plain": "gzip;q=0", "/image": "gzip", "/empty": "gzip"} {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request.Header.Set("Accept-Encoding", accept)
+		engine.ServeHTTP(recorder, request)
+		if recorder.Header().Get("Content-Encoding") != "" {
+			t.Fatalf("path %q unexpectedly compressed", path)
+		}
 	}
 }
