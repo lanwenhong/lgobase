@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -507,5 +508,29 @@ func TestGzipSkipsUnsupportedEncodingAndContent(t *testing.T) {
 		if recorder.Header().Get("Content-Encoding") != "" {
 			t.Fatalf("path %q unexpectedly compressed", path)
 		}
+	}
+}
+
+func TestMetricsCollectorTracksConcurrentRequests(t *testing.T) {
+	metrics := middleware.NewMetrics()
+	engine := web.New()
+	engine.Use(metrics.Handler())
+	if err := engine.GET("/ok", func(c *web.Context) { _ = c.NoContent(http.StatusNoContent) }); err != nil {
+		t.Fatal(err)
+	}
+	const requestCount = 20
+	var wait sync.WaitGroup
+	wait.Add(requestCount)
+	for index := 0; index < requestCount; index++ {
+		go func() {
+			defer wait.Done()
+			engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ok", nil))
+		}()
+	}
+	wait.Wait()
+	engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/missing", nil))
+	snapshot := metrics.Snapshot()
+	if snapshot.Requests != requestCount+1 || snapshot.Completed != requestCount+1 || snapshot.InFlight != 0 || snapshot.Errors != 1 || snapshot.ByStatus[http.StatusNoContent] != requestCount || snapshot.ByStatus[http.StatusNotFound] != 1 {
+		t.Fatalf("metrics snapshot = %#v", snapshot)
 	}
 }

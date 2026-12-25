@@ -166,3 +166,19 @@ engine.POST("/upload", func(c *web.Context) {
 ```go
 engine.Use(middleware.Gzip())
 ```
+
+## 指标和慢请求日志
+
+`MetricsCollector` 统计请求总数、完成数、在途数、错误数、总耗时和状态码分布，不使用请求
+路径等高基数标签。`SlowRequests` 在处理链耗时达到阈值时写入一条脱敏的结构化告警日志。
+
+```go
+metrics := middleware.NewMetrics()
+engine.Use(metrics.Handler())
+engine.Use(middleware.SlowRequests(500 * time.Millisecond))
+
+snapshot := metrics.Snapshot()
+```
+
+已有的 `middleware.Logger` 负责常规访问日志，`middleware.TraceContext` 负责 trace_id、
+client_service 和 trace_depth 的请求上下文注入。
