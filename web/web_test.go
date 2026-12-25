@@ -370,3 +370,56 @@ func TestContextShouldBindJSONAndBindingConfig(t *testing.T) {
 		t.Fatalf("status = %d", recorder.Code)
 	}
 }
+
+func TestRouterGroupsPrefixMiddlewareAndNesting(t *testing.T) {
+	engine := web.New()
+	order := make([]string, 0, 4)
+	group, err := engine.Group("/api/", func(c *web.Context) {
+		order = append(order, "group")
+		c.Next()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested, err := group.Group("/v1", func(c *web.Context) {
+		order = append(order, "nested")
+		c.Next()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nested.GET("/users/:id", func(c *web.Context) {
+		order = append(order, "route")
+		_ = c.String(http.StatusOK, c.Param("id"))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/users/42", nil))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "42" {
+		t.Fatalf("response = %d %q", recorder.Code, recorder.Body.String())
+	}
+	if !reflect.DeepEqual(order, []string{"group", "nested", "route"}) {
+		t.Fatalf("middleware order = %#v", order)
+	}
+}
+
+func TestRouterGroupRejectsInvalidPrefixAndLateRegistration(t *testing.T) {
+	engine := web.New()
+	for _, prefix := range []string{"api", "/api//v1", "/files/*path"} {
+		if _, err := engine.Group(prefix); !errors.Is(err, web.ErrInvalidPath) {
+			t.Fatalf("prefix %q error = %v", prefix, err)
+		}
+	}
+	group, err := engine.Group("/api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := group.GET("/health", func(c *web.Context) { _ = c.NoContent(http.StatusNoContent) }); err != nil {
+		t.Fatal(err)
+	}
+	engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/api/health", nil))
+	if _, err := engine.Group("/later"); !errors.Is(err, web.ErrRoutesFrozen) {
+		t.Fatalf("late group error = %v", err)
+	}
+}

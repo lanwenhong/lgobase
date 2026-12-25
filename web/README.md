@@ -33,3 +33,13 @@ engine.GET("/orders/:id", func(c *web.Context) {
 
 `middleware.Logger` 只记录方法、路径、状态、响应大小、请求 ID 和耗时。查询串、Cookie、
 Authorization 和请求体不会被默认记录。
+
+## 路由组
+
+路由组可以复用路径前缀和组级中间件，嵌套组会按父组、子组、路由处理器的顺序执行。
+
+```go
+api, _ := engine.Group("/api", authMiddleware)
+v1, _ := api.Group("/v1")
+v1.GET("/orders/:id", getOrder)
+```
