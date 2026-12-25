@@ -6,16 +6,28 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/lanwenhong/lgobase/web/render"
+
 	"github.com/lanwenhong/lgobase/web/router"
 )
 
 // Engine is the HTTP application handler with an immutable route-table
 // snapshot for lock-free request matching.
 type Engine struct {
-	handlers atomic.Value // stores []HandlerFunc
-	routes   atomic.Value // stores *router.Table
-	routeMu  sync.Mutex
-	started  atomic.Bool
+	handlers  atomic.Value // stores []HandlerFunc
+	routes    atomic.Value // stores *router.Table
+	templates atomic.Value // stores *render.TemplateSet
+	errors    atomic.Value // stores *errorHandlerBox
+	routeMu   sync.Mutex
+	started   atomic.Bool
+}
+
+// ErrorHandler customizes the JSON error response generated for routing
+// failures. It must not write untrusted values directly into headers.
+type ErrorHandler func(*Context, int, string, string)
+
+type errorHandlerBox struct {
+	handler ErrorHandler
 }
 
 var _ http.Handler = (*Engine)(nil)
@@ -25,7 +37,12 @@ func New() *Engine {
 	e := &Engine{}
 	e.handlers.Store([]HandlerFunc(nil))
 	e.routes.Store(router.New())
+	e.errors.Store(&errorHandlerBox{handler: defaultErrorHandler})
 	return e
+}
+
+func defaultErrorHandler(c *Context, status int, code, message string) {
+	_ = c.Error(status, code, message)
 }
 
 // Use appends handlers to the application-wide chain. A nil handler is a
@@ -123,6 +140,71 @@ func (e *Engine) OPTIONS(path string, handlers ...HandlerFunc) error {
 	return e.Handle(http.MethodOptions, path, handlers...)
 }
 
+// LoadTemplates parses and installs an application template set. Templates
+// are parsed during setup and reused concurrently by request handlers.
+func (e *Engine) LoadTemplates(pattern string) error {
+	if e == nil {
+		return errors.New("web: nil engine")
+	}
+	templates, err := render.ParseGlob(pattern)
+	if err != nil {
+		return err
+	}
+	e.templates.Store(templates)
+	return nil
+}
+
+// SetTemplates installs an already parsed template set.
+func (e *Engine) SetTemplates(templates *render.TemplateSet) error {
+	if e == nil {
+		return errors.New("web: nil engine")
+	}
+	if templates == nil {
+		return ErrTemplatesNotConfigured
+	}
+	e.templates.Store(templates)
+	return nil
+}
+
+// SetErrorHandler configures the handler used for framework-generated 404 and
+// 405 responses. Passing nil restores the default JSON error response.
+func (e *Engine) SetErrorHandler(handler ErrorHandler) error {
+	if e == nil {
+		return errors.New("web: nil engine")
+	}
+	if handler == nil {
+		handler = defaultErrorHandler
+	}
+	e.errors.Store(&errorHandlerBox{handler: handler})
+	return nil
+}
+
+func (e *Engine) templateSnapshot() *render.TemplateSet {
+	if e == nil {
+		return nil
+	}
+	value := e.templates.Load()
+	if value == nil {
+		return nil
+	}
+	return value.(*render.TemplateSet)
+}
+
+func (e *Engine) errorHandler() ErrorHandler {
+	if e == nil {
+		return defaultErrorHandler
+	}
+	value := e.errors.Load()
+	if value == nil {
+		return defaultErrorHandler
+	}
+	return value.(*errorHandlerBox).handler
+}
+
+func (e *Engine) writeError(c *Context, status int, code, message string) {
+	e.errorHandler()(c, status, code, message)
+}
+
 func (e *Engine) routeSnapshot() *router.Table {
 	if e == nil {
 		return nil
@@ -153,22 +235,24 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		if len(allowed) > 0 {
 			writer.Header().Set("Allow", joinMethods(allowed))
 			chain = append(chain, func(context *Context) {
-				_ = context.Error(http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+				e.writeError(context, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 			})
 			context := newContext(writer, request, chain)
+			context.setTemplates(e.templateSnapshot())
 			context.Next()
 			if !context.Written() {
-				_ = context.Error(http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+				e.writeError(context, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 			}
 			return
 		}
 		chain = append(chain, func(context *Context) {
-			_ = context.Error(http.StatusNotFound, "not_found", "route not found")
+			e.writeError(context, http.StatusNotFound, "not_found", "route not found")
 		})
 		context := newContext(writer, request, chain)
+		context.setTemplates(e.templateSnapshot())
 		context.Next()
 		if !context.Written() {
-			_ = context.Error(http.StatusNotFound, "not_found", "route not found")
+			e.writeError(context, http.StatusNotFound, "not_found", "route not found")
 		}
 		return
 	}
@@ -183,6 +267,7 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	chain = append(chain, routeHandlers...)
 	context := newContext(writer, request, chain)
 	context.setParams(params)
+	context.setTemplates(e.templateSnapshot())
 	context.Next()
 	if context.Written() {
 		return

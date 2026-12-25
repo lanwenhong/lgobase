@@ -5,10 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/lanwenhong/lgobase/web"
+	"github.com/lanwenhong/lgobase/web/render"
 )
 
 func TestEngineImplementsHTTPHandler(t *testing.T) {
@@ -242,5 +245,71 @@ func TestEngineRunsGlobalMiddlewareBeforeRouteHandler(t *testing.T) {
 	engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ready", nil))
 	if !reflect.DeepEqual(order, []string{"before", "route", "after"}) {
 		t.Fatalf("order = %#v", order)
+	}
+}
+
+func TestEngineRendersHTMLTemplate(t *testing.T) {
+	directory := t.TempDir()
+	file := filepath.Join(directory, "index.html")
+	if err := os.WriteFile(file, []byte(`<h1>{{.Title}}</h1>`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	engine := web.New()
+	if err := engine.LoadTemplates(filepath.Join(directory, "*.html")); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.GET("/", func(c *web.Context) {
+		if err := c.HTML(http.StatusOK, "index.html", map[string]string{"Title": `<unsafe>`}); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+	if recorder.Code != http.StatusOK || recorder.Body.String() != "<h1>&lt;unsafe&gt;</h1>" {
+		t.Fatalf("response = %d %q", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestContextRedirect(t *testing.T) {
+	engine := web.New()
+	if err := engine.GET("/old", func(c *web.Context) {
+		if err := c.Redirect(http.StatusMovedPermanently, "/new"); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/old", nil))
+	if recorder.Code != http.StatusMovedPermanently || recorder.Header().Get("Location") != "/new" {
+		t.Fatalf("response = %d location=%q", recorder.Code, recorder.Header().Get("Location"))
+	}
+}
+
+func TestEngineCustomizesFrameworkErrors(t *testing.T) {
+	engine := web.New()
+	if err := engine.SetErrorHandler(func(c *web.Context, status int, code, message string) {
+		if err := c.String(status, code); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/missing", nil))
+	if recorder.Code != http.StatusNotFound || recorder.Body.String() != "not_found" {
+		t.Fatalf("response = %d %q", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestEngineSetTemplatesRejectsNil(t *testing.T) {
+	engine := web.New()
+	if err := engine.SetTemplates(nil); !errors.Is(err, web.ErrTemplatesNotConfigured) {
+		t.Fatalf("nil templates error = %v", err)
+	}
+	if _, err := render.New(nil); !errors.Is(err, render.ErrNilTemplateSet) {
+		t.Fatalf("nil template set error = %v", err)
 	}
 }

@@ -8,6 +8,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strings"
+
+	"github.com/lanwenhong/lgobase/web/render"
 
 	"github.com/lanwenhong/lgobase/web/router"
 )
@@ -16,11 +19,12 @@ var (
 	ErrNilContext        = errors.New("web: nil context")
 	ErrResponseCommitted = errors.New("web: response already committed")
 
-	ErrInvalidMethod = router.ErrInvalidMethod
-	ErrInvalidPath   = router.ErrInvalidPath
-	ErrRouteConflict = router.ErrRouteConflict
-	ErrNoHandler     = router.ErrNoHandler
-	ErrRoutesFrozen  = router.ErrRoutesFrozen
+	ErrInvalidMethod          = router.ErrInvalidMethod
+	ErrInvalidPath            = router.ErrInvalidPath
+	ErrRouteConflict          = router.ErrRouteConflict
+	ErrNoHandler              = router.ErrNoHandler
+	ErrRoutesFrozen           = router.ErrRoutesFrozen
+	ErrTemplatesNotConfigured = errors.New("web: templates are not configured")
 )
 
 // Param is a named value captured from a route path.
@@ -36,11 +40,12 @@ type Context struct {
 	Request *http.Request
 	Writer  http.ResponseWriter
 
-	handlers []HandlerFunc
-	index    int
-	values   map[string]any
-	params   Params
-	response *responseWriter
+	handlers  []HandlerFunc
+	index     int
+	values    map[string]any
+	params    Params
+	templates *render.TemplateSet
+	response  *responseWriter
 }
 
 func newContext(writer http.ResponseWriter, request *http.Request, handlers []HandlerFunc) *Context {
@@ -138,6 +143,12 @@ func (c *Context) setParams(params Params) {
 	c.params = params
 }
 
+func (c *Context) setTemplates(templates *render.TemplateSet) {
+	if c != nil {
+		c.templates = templates
+	}
+}
+
 // Header returns the response headers.
 func (c *Context) Header() http.Header {
 	if c == nil || c.Writer == nil {
@@ -219,6 +230,51 @@ func (c *Context) String(status int, value string) error {
 	}
 	_, err := c.Write([]byte(value))
 	return err
+}
+
+// HTML executes a named html/template from the Engine's parsed template set.
+// Rendering happens before the response is committed, so template errors do
+// not produce a partial successful response.
+func (c *Context) HTML(status int, name string, value any) error {
+	if c == nil || c.Writer == nil {
+		return ErrNilContext
+	}
+	if c.Written() {
+		return ErrResponseCommitted
+	}
+	if c.templates == nil {
+		return ErrTemplatesNotConfigured
+	}
+	body, err := c.templates.Execute(name, value)
+	if err != nil {
+		return err
+	}
+	c.Header().Set("Content-Type", "text/html; charset=utf-8")
+	c.Status(status)
+	if status == http.StatusNoContent || status == http.StatusNotModified || (c.Request != nil && c.Request.Method == http.MethodHead) {
+		return nil
+	}
+	_, err = c.Write(body)
+	return err
+}
+
+// Redirect writes a standard HTTP redirect response. The standard library
+// performs URL escaping and header-safe handling for the Location value.
+func (c *Context) Redirect(status int, location string) error {
+	if c == nil || c.Writer == nil {
+		return ErrNilContext
+	}
+	if c.Written() {
+		return ErrResponseCommitted
+	}
+	if status < http.StatusMultipleChoices || status >= http.StatusBadRequest {
+		return errors.New("web: redirect status must be between 300 and 399")
+	}
+	if strings.ContainsAny(location, "\r\n") {
+		return errors.New("web: redirect location contains control characters")
+	}
+	http.Redirect(c.Writer, c.Request, location, status)
+	return nil
 }
 
 // NoContent commits a response without a body.
