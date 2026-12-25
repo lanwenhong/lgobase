@@ -1,8 +1,11 @@
 package web_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -525,5 +528,142 @@ func TestRouterGroupStaticAppliesGroupMiddleware(t *testing.T) {
 	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/web/assets/app.css", nil))
 	if recorder.Code != http.StatusOK || recorder.Body.String() != "body{}" || !called {
 		t.Fatalf("group static response = %d %q middleware=%v", recorder.Code, recorder.Body.String(), called)
+	}
+}
+
+func TestMultipartUploadIsBoundSavedAndCleaned(t *testing.T) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("title", "invoice"); err != nil {
+		t.Fatal(err)
+	}
+	fileWriter, err := writer.CreateFormFile("attachment", "invoice.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fileWriter.Write([]byte("file contents")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	root := t.TempDir()
+	destination := filepath.Join(root, "saved.txt")
+	engine := web.New()
+	if err := engine.POST("/upload", func(c *web.Context) {
+		file, err := c.FormFile("attachment")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if file.Filename != "invoice.txt" {
+			t.Fatalf("filename = %q", file.Filename)
+		}
+		if err := c.SaveUploadedFile(file, destination); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.String(http.StatusCreated, "uploaded")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/upload", bytes.NewReader(body.Bytes()))
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusCreated {
+		t.Fatalf("upload response = %d %q", recorder.Code, recorder.Body.String())
+	}
+	saved, err := os.ReadFile(destination)
+	if err != nil || string(saved) != "file contents" {
+		t.Fatalf("saved file = %q, err=%v", saved, err)
+	}
+}
+
+func TestMultipartUploadRejectsUnsafeFilenameAndBodyLimit(t *testing.T) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	fileWriter, err := writer.CreateFormFile("attachment", "../secret.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = fileWriter.Write([]byte("secret"))
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	engine := web.New()
+	if err := engine.POST("/upload", func(c *web.Context) {
+		if _, err := c.FormFile("attachment"); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.NoContent(http.StatusUnprocessableEntity)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/upload", bytes.NewReader(body.Bytes()))
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("unsafe upload response = %d", recorder.Code)
+	}
+	if !errors.Is(web.ValidateUploadFilename("../secret.txt"), web.ErrUnsafeUploadFilename) {
+		t.Fatal("unsafe filename was accepted")
+	}
+
+	limited := web.New()
+	if err := limited.SetBindingConfig(binding.Config{MaxBodyBytes: 32}); err != nil {
+		t.Fatal(err)
+	}
+	if err := limited.POST("/upload", func(c *web.Context) {
+		_, err := c.FormFile("attachment")
+		if !errors.Is(err, binding.ErrBodyTooLarge) {
+			t.Fatalf("body limit error = %v", err)
+		}
+		_ = c.NoContent(http.StatusRequestEntityTooLarge)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	limitedRecorder := httptest.NewRecorder()
+	limitedRequest := httptest.NewRequest(http.MethodPost, "/upload", bytes.NewReader(body.Bytes()))
+	limitedRequest.Header.Set("Content-Type", writer.FormDataContentType())
+	limited.ServeHTTP(limitedRecorder, limitedRequest)
+	if limitedRecorder.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("limited upload response = %d", limitedRecorder.Code)
+	}
+}
+
+func TestMultipartFormPreservesFormForBinding(t *testing.T) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if err := writer.WriteField("title", "invoice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	engine := web.New()
+	if err := engine.POST("/form", func(c *web.Context) {
+		if _, err := c.MultipartForm(); err != nil {
+			t.Fatal(err)
+		}
+		var request struct {
+			Title string `form:"title"`
+		}
+		if err := c.Bind(&request); err != nil || request.Title != "invoice" {
+			t.Fatalf("bound form = %#v, err=%v", request, err)
+		}
+		if _, err := io.ReadAll(c.Request.Body); err != nil {
+			t.Fatal(err)
+		}
+		_ = c.NoContent(http.StatusNoContent)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodPost, "/form", bytes.NewReader(body.Bytes()))
+	request.Header.Set("Content-Type", writer.FormDataContentType())
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("multipart form response = %d", recorder.Code)
 	}
 }

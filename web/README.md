@@ -133,3 +133,26 @@ engine.Use(middleware.IPAccess(middleware.IPAccessConfig{
 
 反向代理场景应通过 `IP` 函数显式调用 `web/server.ClientIP`，并传入受信代理网段。框架
 不会把 `X-Forwarded-For` 自动当成客户端地址。
+
+## 文件上传
+
+`Context.FormFile` 解析 multipart 文件时遵守绑定配置中的 `MaxBodyBytes`，并在请求结束时
+清理解析器创建的临时文件。`SaveUploadedFile` 会拒绝客户端文件名中的路径分隔符、控制字符
+和过长名称，保存目标仍由应用程序显式选择。
+
+```go
+engine.POST("/upload", func(c *web.Context) {
+    file, err := c.FormFile("attachment")
+    if err != nil {
+        _ = c.Error(http.StatusBadRequest, "invalid_upload", "invalid upload")
+        return
+    }
+    if err := c.SaveUploadedFile(file, filepath.Join(uploadDir, "stored.bin")); err != nil {
+        _ = c.Error(http.StatusBadRequest, "upload_failed", "upload failed")
+        return
+    }
+    _ = c.NoContent(http.StatusCreated)
+})
+```
+
+上传大小应通过 `SetBindingConfig` 配置。客户端文件名不应直接作为授权判断或最终存储路径。

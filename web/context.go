@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"strings"
@@ -42,15 +43,17 @@ type Context struct {
 	Request *http.Request
 	Writer  http.ResponseWriter
 
-	handlers  []HandlerFunc
-	index     int
-	values    map[string]any
-	params    Params
-	templates *render.TemplateSet
-	binding   binding.Config
-	db        *orm.DB
-	router    *orm.Router
-	response  *responseWriter
+	handlers      []HandlerFunc
+	index         int
+	values        map[string]any
+	params        Params
+	templates     *render.TemplateSet
+	binding       binding.Config
+	db            *orm.DB
+	router        *orm.Router
+	response      *responseWriter
+	multipartForm *multipart.Form
+	cleanups      []func()
 }
 
 func newContext(writer http.ResponseWriter, request *http.Request, handlers []HandlerFunc) *Context {
@@ -62,6 +65,23 @@ func newContext(writer http.ResponseWriter, request *http.Request, handlers []Ha
 		index:    -1,
 		response: wrapped,
 	}
+}
+
+func (c *Context) addCleanup(cleanup func()) {
+	if c == nil || cleanup == nil {
+		return
+	}
+	c.cleanups = append(c.cleanups, cleanup)
+}
+
+func (c *Context) cleanup() {
+	if c == nil {
+		return
+	}
+	for index := len(c.cleanups) - 1; index >= 0; index-- {
+		c.cleanups[index]()
+	}
+	c.cleanups = nil
 }
 
 // Next executes the remaining handlers in registration order. A handler can

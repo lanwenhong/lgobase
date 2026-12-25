@@ -320,11 +320,15 @@ func formValues(request *http.Request, config Config) (url.Values, error) {
 	if request.Body == nil {
 		return values, nil
 	}
+	contentType, params, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	if contentType == "multipart/form-data" && request.MultipartForm != nil {
+		mergeValues(values, request.MultipartForm.Value)
+		return values, nil
+	}
 	body, err := readBody(request.Body, config.MaxBodyBytes)
 	if err != nil {
 		return nil, err
 	}
-	contentType, params, err := mime.ParseMediaType(request.Header.Get("Content-Type"))
 	if err != nil {
 		return nil, ErrInvalidValue
 	}
