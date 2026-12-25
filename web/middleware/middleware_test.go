@@ -166,3 +166,88 @@ func TestWithORMInjectsExplicitRequestDependencies(t *testing.T) {
 	}
 	engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/db", nil))
 }
+
+func TestCORSAllowsConfiguredOriginAndPreflight(t *testing.T) {
+	handler, err := middleware.NewCORS(middleware.CORSConfig{
+		AllowedOrigins:   []string{"https://app.example.com"},
+		AllowedMethods:   []string{http.MethodGet, http.MethodPost},
+		AllowedHeaders:   []string{"Content-Type", "X-Request-ID"},
+		ExposedHeaders:   []string{"X-Request-ID"},
+		AllowCredentials: true,
+		MaxAge:           10 * time.Minute,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := web.New()
+	engine.Use(handler)
+	if err := engine.POST("/orders", func(c *web.Context) { _ = c.String(http.StatusCreated, "ok") }); err != nil {
+		t.Fatal(err)
+	}
+
+	preflight := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodOptions, "/orders", nil)
+	request.Header.Set("Origin", "https://app.example.com")
+	request.Header.Set("Access-Control-Request-Method", http.MethodPost)
+	request.Header.Set("Access-Control-Request-Headers", "content-type, x-request-id")
+	engine.ServeHTTP(preflight, request)
+	if preflight.Code != http.StatusNoContent || preflight.Body.Len() != 0 {
+		t.Fatalf("preflight response = %d %q", preflight.Code, preflight.Body.String())
+	}
+	if preflight.Header().Get("Access-Control-Allow-Origin") != "https://app.example.com" || preflight.Header().Get("Access-Control-Allow-Credentials") != "true" {
+		t.Fatalf("preflight CORS headers = %#v", preflight.Header())
+	}
+	if preflight.Header().Get("Access-Control-Allow-Methods") != "GET, POST" || preflight.Header().Get("Access-Control-Max-Age") != "600" {
+		t.Fatalf("preflight policy headers = %#v", preflight.Header())
+	}
+
+	actual := httptest.NewRecorder()
+	request = httptest.NewRequest(http.MethodPost, "/orders", nil)
+	request.Header.Set("Origin", "https://app.example.com")
+	engine.ServeHTTP(actual, request)
+	if actual.Code != http.StatusCreated || actual.Header().Get("Access-Control-Expose-Headers") != "X-Request-Id" {
+		t.Fatalf("actual response = %d %#v", actual.Code, actual.Header())
+	}
+}
+
+func TestCORSRejectsUntrustedOriginAndHeader(t *testing.T) {
+	engine := web.New()
+	engine.Use(middleware.CORS(middleware.CORSConfig{
+		AllowedOrigins: []string{"https://app.example.com"},
+		AllowedMethods: []string{http.MethodGet},
+		AllowedHeaders: []string{"Content-Type"},
+	}))
+	if err := engine.GET("/orders", func(c *web.Context) { _ = c.NoContent(http.StatusNoContent) }); err != nil {
+		t.Fatal(err)
+	}
+	for _, request := range []*http.Request{
+		func() *http.Request {
+			r := httptest.NewRequest(http.MethodOptions, "/orders", nil)
+			r.Header.Set("Origin", "https://evil.example.com")
+			r.Header.Set("Access-Control-Request-Method", http.MethodGet)
+			return r
+		}(),
+		func() *http.Request {
+			r := httptest.NewRequest(http.MethodOptions, "/orders", nil)
+			r.Header.Set("Origin", "https://app.example.com")
+			r.Header.Set("Access-Control-Request-Method", http.MethodGet)
+			r.Header.Set("Access-Control-Request-Headers", "X-Not-Allowed")
+			return r
+		}(),
+	} {
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusForbidden {
+			t.Fatalf("denied preflight status = %d body=%q", recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestCORSRejectsCredentialsWithWildcardOrigin(t *testing.T) {
+	if _, err := middleware.NewCORS(middleware.CORSConfig{
+		AllowedOrigins:   []string{"*"},
+		AllowCredentials: true,
+	}); !errors.Is(err, middleware.ErrInvalidCORSConfig) {
+		t.Fatalf("wildcard credentials error = %v", err)
+	}
+}

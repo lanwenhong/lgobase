@@ -65,3 +65,21 @@ _ = engine.StaticWithOptions("/assets", "./public", web.StaticOptions{
 
 静态根目录应在应用启动时配置。框架不会把请求路径拼接到响应头、SQL 或日志格式中，文件
 路径会先校验为根目录内的安全相对路径，再打开文件。
+
+## CORS
+
+跨域策略使用显式允许列表。带凭据时不能配置 `*` 来源，预检请求会校验请求方法和请求头，
+校验失败返回 403。
+
+```go
+engine.Use(middleware.CORS(middleware.CORSConfig{
+    AllowedOrigins:   []string{"https://app.example.com"},
+    AllowedMethods:   []string{http.MethodGet, http.MethodPost},
+    AllowedHeaders:   []string{"Content-Type", "X-Request-ID"},
+    AllowCredentials: true,
+    MaxAge:           10 * time.Minute,
+}))
+```
+
+没有 `Origin` 的请求按普通请求继续处理。未允许的实际跨域请求也会继续处理，但不会添加
+跨域响应头。`NewCORS` 可用于在应用启动阶段显式处理配置错误。
