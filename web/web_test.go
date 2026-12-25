@@ -148,3 +148,99 @@ func TestResponseWriterPreservesStandardCapabilities(t *testing.T) {
 		t.Fatalf("response = %d %q", recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestEngineRoutesRequestsAndExposesParams(t *testing.T) {
+	engine := web.New()
+	if err := engine.GET("/users/:id", func(c *web.Context) {
+		if err := c.String(http.StatusOK, c.Param("id")); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.GET("/users/list", func(c *web.Context) {
+		if err := c.String(http.StatusOK, "static"); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.GET("/files/*path", func(c *web.Context) {
+		if err := c.String(http.StatusOK, c.Param("path")); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		path string
+		body string
+	}{
+		{path: "/users/list", body: "static"},
+		{path: "/users/42", body: "42"},
+		{path: "/files/a/b.txt", body: "a/b.txt"},
+	}
+	for _, test := range tests {
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, test.path, nil))
+		if recorder.Code != http.StatusOK || recorder.Body.String() != test.body {
+			t.Fatalf("path %q response = %d %q", test.path, recorder.Code, recorder.Body.String())
+		}
+	}
+}
+
+func TestEngineReturns405AndAllow(t *testing.T) {
+	engine := web.New()
+	if err := engine.POST("/orders", func(c *web.Context) {
+		if err := c.NoContent(http.StatusCreated); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/orders", nil))
+	if recorder.Code != http.StatusMethodNotAllowed || recorder.Header().Get("Allow") != http.MethodPost {
+		t.Fatalf("response = %d allow=%q", recorder.Code, recorder.Header().Get("Allow"))
+	}
+}
+
+func TestEngineRejectsInvalidAndLateRouteRegistration(t *testing.T) {
+	engine := web.New()
+	if err := engine.GET("/items", func(c *web.Context) {}); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.GET("/items", func(c *web.Context) {}); !errors.Is(err, web.ErrRouteConflict) {
+		t.Fatalf("duplicate route error = %v", err)
+	}
+	if err := engine.GET("/items/:id", nil); !errors.Is(err, web.ErrNoHandler) {
+		t.Fatalf("nil handler error = %v", err)
+	}
+	engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/items", nil))
+	if err := engine.GET("/later", func(c *web.Context) {}); !errors.Is(err, web.ErrRoutesFrozen) {
+		t.Fatalf("late route error = %v", err)
+	}
+}
+
+func TestEngineRunsGlobalMiddlewareBeforeRouteHandler(t *testing.T) {
+	engine := web.New()
+	var order []string
+	engine.Use(func(c *web.Context) {
+		order = append(order, "before")
+		c.Next()
+		order = append(order, "after")
+	})
+	if err := engine.GET("/ready", func(c *web.Context) {
+		order = append(order, "route")
+		if err := c.NoContent(http.StatusNoContent); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/ready", nil))
+	if !reflect.DeepEqual(order, []string{"before", "route", "after"}) {
+		t.Fatalf("order = %#v", order)
+	}
+}

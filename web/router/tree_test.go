@@ -1,0 +1,81 @@
+package router_test
+
+import (
+	"errors"
+	"testing"
+
+	"github.com/lanwenhong/lgobase/web/router"
+)
+
+func TestTableMatchesStaticParamAndWildcardWithPriority(t *testing.T) {
+	table := router.New()
+	var err error
+	if table, err = table.Add("GET", "/users/:id", "param"); err != nil {
+		t.Fatal(err)
+	}
+	if table, err = table.Add("GET", "/users/list", "static"); err != nil {
+		t.Fatal(err)
+	}
+	if table, err = table.Add("GET", "/files/*path", "wildcard"); err != nil {
+		t.Fatal(err)
+	}
+
+	value, params, allowed, ok := table.Match("GET", "/users/list")
+	if !ok || value != "static" || len(params) != 0 || len(allowed) != 0 {
+		t.Fatalf("static match = %#v %#v %#v %v", value, params, allowed, ok)
+	}
+	value, params, _, ok = table.Match("GET", "/users/42")
+	if !ok || value != "param" || len(params) != 1 || params[0].Key != "id" || params[0].Value != "42" {
+		t.Fatalf("param match = %#v %#v %v", value, params, ok)
+	}
+	value, params, _, ok = table.Match("GET", "/files/a/b.txt")
+	if !ok || value != "wildcard" || len(params) != 1 || params[0].Value != "a/b.txt" {
+		t.Fatalf("wildcard match = %#v %#v %v", value, params, ok)
+	}
+}
+
+func TestTableReportsAllowedMethods(t *testing.T) {
+	table, err := router.New().Add("POST", "/orders", "post")
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, params, allowed, ok := table.Match("GET", "/orders")
+	if ok || value != nil || params != nil || len(allowed) != 1 || allowed[0] != "POST" {
+		t.Fatalf("method mismatch = %#v %#v %#v %v", value, params, allowed, ok)
+	}
+}
+
+func TestTableRejectsConflictsAndInvalidPatterns(t *testing.T) {
+	table, err := router.New().Add("GET", "/users/:id", "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := table.Add("GET", "/users/:name", "second"); !errors.Is(err, router.ErrRouteConflict) {
+		t.Fatalf("different parameter name error = %v", err)
+	}
+	if _, err := table.Add("GET", "/users/:id", "duplicate"); !errors.Is(err, router.ErrRouteConflict) {
+		t.Fatalf("duplicate error = %v", err)
+	}
+	for _, path := range []string{"users", "/files/*path/rest", "/users/:", "/users/:id/:id", "/users/*"} {
+		if _, err := table.Add("GET", path, "invalid"); !errors.Is(err, router.ErrInvalidPath) && !errors.Is(err, router.ErrInvalidPattern) {
+			t.Fatalf("path %q error = %v", path, err)
+		}
+	}
+}
+
+func TestTableSnapshotsAreIndependent(t *testing.T) {
+	first, err := router.New().Add("GET", "/first", "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := first.Add("GET", "/second", "second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, _, _, ok := first.Match("GET", "/second"); ok || value != nil {
+		t.Fatal("old snapshot changed")
+	}
+	if value, _, _, ok := second.Match("GET", "/second"); !ok || value != "second" {
+		t.Fatalf("new snapshot = %#v %v", value, ok)
+	}
+}

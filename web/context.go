@@ -8,12 +8,26 @@ import (
 	"io"
 	"net"
 	"net/http"
+
+	"github.com/lanwenhong/lgobase/web/router"
 )
 
 var (
 	ErrNilContext        = errors.New("web: nil context")
 	ErrResponseCommitted = errors.New("web: response already committed")
+
+	ErrInvalidMethod = router.ErrInvalidMethod
+	ErrInvalidPath   = router.ErrInvalidPath
+	ErrRouteConflict = router.ErrRouteConflict
+	ErrNoHandler     = router.ErrNoHandler
+	ErrRoutesFrozen  = router.ErrRoutesFrozen
 )
+
+// Param is a named value captured from a route path.
+type Param = router.Param
+
+// Params contains the values captured by the matched route.
+type Params = router.Params
 
 // Context carries the standard request, response writer, and handler chain
 // for one request. A Context belongs to a single request and must not be kept
@@ -25,6 +39,7 @@ type Context struct {
 	handlers []HandlerFunc
 	index    int
 	values   map[string]any
+	params   Params
 	response *responseWriter
 }
 
@@ -91,6 +106,36 @@ func (c *Context) Get(key string) (any, bool) {
 	}
 	value, ok := c.values[key]
 	return value, ok
+}
+
+// Param returns the named path parameter captured by the matched route.
+func (c *Context) Param(name string) string {
+	if c == nil {
+		return ""
+	}
+	for _, param := range c.params {
+		if param.Key == name {
+			return param.Value
+		}
+	}
+	return ""
+}
+
+// Params returns a copy of the matched route parameters.
+func (c *Context) Params() Params {
+	if c == nil || len(c.params) == 0 {
+		return nil
+	}
+	params := make(Params, len(c.params))
+	copy(params, c.params)
+	return params
+}
+
+func (c *Context) setParams(params Params) {
+	if c == nil || len(params) == 0 {
+		return
+	}
+	c.params = params
 }
 
 // Header returns the response headers.
