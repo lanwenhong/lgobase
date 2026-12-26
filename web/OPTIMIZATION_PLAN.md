@@ -89,7 +89,7 @@ allocs/op、1499 降到 1483 B/op，中间件链从 43 降到 42 allocs/op、307
 key 的读取方式保持兼容。中间件链从 42 降到 34 allocs/op、3055 降到 2574 B/op，五轮
 中位数耗时为 2331 ns/op。正向和反向中间件顺序、竞态测试、完整 Web 测试及 `go vet` 均通过。
 
-### P1-2 响应写入器能力快照
+### P1-2 响应写入器能力快照（已完成）
 
 现状是 `responseWriter` 每次写入都检查底层接口能力。可以在创建时缓存 `Flusher`、`Hijacker`、
 `ReaderFrom` 和 `StringWriter` 能力，减少重复类型断言。
@@ -97,6 +97,11 @@ key 的读取方式保持兼容。中间件链从 42 降到 34 allocs/op、3055 
 验证方式是覆盖普通响应、流式响应、文件发送、Hijack 和 gzip 包装器。
 
 验收目标是常规响应耗时下降，扩展接口行为保持一致。
+
+本次在 `responseWriter` 初始化时缓存底层 Writer 的 `StringWriter`、`ReaderFrom`、`Flusher`、
+`Hijacker` 和 `Pusher` 能力，请求结束时清空，避免池化对象保留底层 Writer。能力调用微基准
+从 2.747 ns/op 降到 2.224 ns/op，减少约 19%。普通路由 JSON 和中间件链的完整基准没有
+回退，所有能力的现有行为测试、竞态测试和 `go vet` 均通过。
 
 ### P1-3 并发 benchmark 和 pprof 复核
 
@@ -119,5 +124,5 @@ key 的读取方式保持兼容。中间件链从 42 降到 34 allocs/op、3055 
 
 ## 当前建议顺序
 
-P0-1 至 P0-5 和 P1-1 已完成。下一项进入 P1-2 响应写入器能力快照，先覆盖标准响应、
-流式响应、文件发送和 Hijack，再评估缓存底层接口能力是否能减少常规响应中的类型断言。
+P0-1 至 P0-5、P1-1 和 P1-2 已完成。下一项进入 P1-3 并发 benchmark 和 pprof 复核，
+用并发数据和 CPU、内存 profile 检查前面优化是否引入锁竞争或只改善了串行 benchmark。

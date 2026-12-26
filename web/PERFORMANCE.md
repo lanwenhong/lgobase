@@ -133,3 +133,20 @@ RequestID 和 TraceContext 原先分别创建多层 `context.WithValue`，同时
 本轮最终 Gin 中位数为 2300 ns/op、2972 B/op、41 allocs/op。lgobase 的中间件链耗时
 接近 Gin，内存少约 13.4%，分配少 7 次。新增了 TraceContext 先于 RequestID 注册的
 兼容性测试，`go test -race ./web/...` 和 `go vet ./web/...` 均通过。
+
+## P1-2 响应写入器能力快照
+
+`responseWriter` 在每次 `WriteString`、`ReadFrom`、`Flush`、`Hijack` 和 `Push` 调用时，
+原先都要检查底层 Writer 是否实现对应接口。现在在请求开始时缓存这些能力，并在请求结束
+时清空池化对象中的引用。
+
+能力微基准运行五轮并取中位数，结果如下。
+
+| 场景 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| `WriteString` 能力调用 | 2.747 ns/op | 2.224 ns/op | 减少约 19.0% |
+| 内存分配 | 0 B/op | 0 B/op | 不变 |
+| 分配次数 | 0 | 0 | 不变 |
+
+完整路由 JSON 和中间件链 benchmark 的分配、内存和耗时均在本机波动范围内，没有回退。
+现有流式响应、标准 Writer 能力、Hijack 失败路径和 Context 回收测试继续通过。

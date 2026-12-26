@@ -72,6 +72,11 @@ func newContext(writer http.ResponseWriter, request *http.Request, handlers []Ha
 	wrapped.status = 0
 	wrapped.wroteHeader = false
 	wrapped.bytes = 0
+	wrapped.stringWriter, _ = writer.(io.StringWriter)
+	wrapped.readerFrom, _ = writer.(io.ReaderFrom)
+	wrapped.flusher, _ = writer.(http.Flusher)
+	wrapped.hijacker, _ = writer.(http.Hijacker)
+	wrapped.pusher, _ = writer.(http.Pusher)
 
 	context, _ := contextPool.Get().(*Context)
 	if context == nil {
@@ -486,9 +491,14 @@ func (c *Context) Error(status int, code, message string) error {
 
 type responseWriter struct {
 	http.ResponseWriter
-	status      int
-	wroteHeader bool
-	bytes       int
+	status       int
+	wroteHeader  bool
+	bytes        int
+	stringWriter io.StringWriter
+	readerFrom   io.ReaderFrom
+	flusher      http.Flusher
+	hijacker     http.Hijacker
+	pusher       http.Pusher
 }
 
 func (w *responseWriter) reset() {
@@ -496,6 +506,11 @@ func (w *responseWriter) reset() {
 	w.status = 0
 	w.wroteHeader = false
 	w.bytes = 0
+	w.stringWriter = nil
+	w.readerFrom = nil
+	w.flusher = nil
+	w.hijacker = nil
+	w.pusher = nil
 }
 
 func (w *responseWriter) WriteHeader(status int) {
@@ -522,8 +537,8 @@ func (w *responseWriter) WriteString(body string) (int, error) {
 	if !w.wroteHeader {
 		w.WriteHeader(http.StatusOK)
 	}
-	if writer, ok := w.ResponseWriter.(io.StringWriter); ok {
-		n, err := writer.WriteString(body)
+	if w.stringWriter != nil {
+		n, err := w.stringWriter.WriteString(body)
 		w.bytes += n
 		return n, err
 	}
@@ -536,8 +551,8 @@ func (w *responseWriter) ReadFrom(reader io.Reader) (int64, error) {
 	if !w.wroteHeader {
 		w.WriteHeader(http.StatusOK)
 	}
-	if source, ok := w.ResponseWriter.(io.ReaderFrom); ok {
-		n, err := source.ReadFrom(reader)
+	if w.readerFrom != nil {
+		n, err := w.readerFrom.ReadFrom(reader)
 		w.bytes += int(n)
 		return n, err
 	}
@@ -551,27 +566,25 @@ func (w *responseWriter) Flush() {
 	if !w.wroteHeader {
 		w.WriteHeader(http.StatusOK)
 	}
-	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
-		flusher.Flush()
+	if w.flusher != nil {
+		w.flusher.Flush()
 	}
 }
 
 // Hijack forwards connection upgrades to writers that support them.
 func (w *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
-	hijacker, ok := w.ResponseWriter.(http.Hijacker)
-	if !ok {
+	if w.hijacker == nil {
 		return nil, nil, errors.New("web: hijacking is not supported")
 	}
-	return hijacker.Hijack()
+	return w.hijacker.Hijack()
 }
 
 // Push forwards HTTP/2 server push when the underlying writer supports it.
 func (w *responseWriter) Push(target string, options *http.PushOptions) error {
-	pusher, ok := w.ResponseWriter.(http.Pusher)
-	if !ok {
+	if w.pusher == nil {
 		return http.ErrNotSupported
 	}
-	return pusher.Push(target, options)
+	return w.pusher.Push(target, options)
 }
 
 // Unwrap lets http.ResponseController access optional capabilities of the

@@ -109,6 +109,53 @@ func BenchmarkGinComparableMiddlewareChain(b *testing.B) {
 	}
 }
 
+func BenchmarkLgoRouteOnlyWriteString(b *testing.B) {
+	engine := web.New()
+	if err := engine.GET("/health", func(c *web.Context) {
+		writer, ok := c.Writer.(interface{ WriteString(string) (int, error) })
+		if !ok {
+			b.Fatal("lgobase writer does not implement WriteString")
+		}
+		if _, err := writer.WriteString("ok"); err != nil {
+			b.Fatal(err)
+		}
+	}); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusOK {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinRouteOnlyWriteString(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.GET("/health", func(c *gin.Context) {
+		if _, err := c.Writer.WriteString("ok"); err != nil {
+			b.Fatal(err)
+		}
+	})
+	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusOK {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
 func BenchmarkLgoRouteOnlyParam(b *testing.B) {
 	engine := web.New()
 	if err := engine.GET("/health/:id", func(c *web.Context) { c.Status(http.StatusNoContent) }); err != nil {
