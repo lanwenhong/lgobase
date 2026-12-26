@@ -21,6 +21,7 @@ type Engine struct {
 	errors         atomic.Value // stores *errorHandlerBox
 	binding        atomic.Value // stores *binding.Config
 	handlerVersion atomic.Uint64
+	paramPool      sync.Pool // stores *router.Params
 	routeMu        sync.Mutex
 	started        atomic.Bool
 }
@@ -58,6 +59,10 @@ func New() *Engine {
 	config := binding.DefaultConfig()
 	e.binding.Store(&config)
 	e.handlerVersion.Store(1)
+	e.paramPool.New = func() any {
+		params := make(router.Params, 0, 8)
+		return &params
+	}
 	return e
 }
 
@@ -307,7 +312,16 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 	e.started.Store(true)
 	table := e.routeSnapshot()
-	value, params, allowed, matched := table.Match(request.Method, request.URL.Path)
+	pooledParams := e.paramPool.Get().(*router.Params)
+	paramsStorage := (*pooledParams)[:0]
+	defer func() {
+		*pooledParams = paramsStorage[:0]
+		e.paramPool.Put(pooledParams)
+	}()
+	value, params, allowed, matched := table.MatchWithParams(request.Method, request.URL.Path, paramsStorage)
+	if cap(params) > cap(paramsStorage) {
+		paramsStorage = params
+	}
 	if !matched {
 		handlers := e.handlerSnapshot()
 		chain := make([]HandlerFunc, 0, len(handlers)+1)

@@ -64,9 +64,9 @@ lgobase 的内存分配和分配次数仍然更高。结果只代表内存内的
 
 | 路由类型 | lgobase | Gin | lgobase 耗时差异 |
 | --- | ---: | ---: | ---: |
-| 静态路径 `/health/live` | 140 ns/op，48 B/op，1 alloc/op | 25 ns/op，0 B/op，0 allocs/op | 约 5.6 倍 |
-| 参数路径 `/health/:id` | 145 ns/op，80 B/op，2 allocs/op | 28 ns/op，0 B/op，0 allocs/op | 约 5.2 倍 |
-| 多参数路径 `/items/:a/.../:h` | 379 ns/op，784 B/op，6 allocs/op | 69 ns/op，0 B/op，0 allocs/op | 约 5.5 倍 |
+| 静态路径 `/health/live` | 147 ns/op，48 B/op，1 alloc/op | 24 ns/op，0 B/op，0 allocs/op | 约 6.1 倍 |
+| 参数路径 `/health/:id` | 146 ns/op，48 B/op，1 alloc/op | 28 ns/op，0 B/op，0 allocs/op | 约 5.3 倍 |
+| 多参数路径 `/items/:a/.../:h` | 261 ns/op，304 B/op，2 allocs/op | 69 ns/op，0 B/op，0 allocs/op | 约 3.8 倍 |
 
 这组结果说明路由专用优化还需要继续处理参数对象和 Context 热路径。P0-3 已经消除了
 处理器链组合的一部分分配。
@@ -90,6 +90,9 @@ lgobase 的内存分配和分配次数仍然更高。结果只代表内存内的
 
 | 指标 | 优化前 | 优化后 | 变化 |
 | --- | ---: | ---: | ---: |
-| 耗时 | 566 ns/op | 379 ns/op | 减少约 33.0% |
-| 内存 | 1457 B/op | 784 B/op | 减少约 46.2% |
-| 分配次数 | 10 | 6 | 减少 4 次 |
+| 耗时 | 566 ns/op | 261 ns/op | 减少约 53.9% |
+| 内存 | 1457 B/op | 304 B/op | 减少约 79.1% |
+| 分配次数 | 10 | 2 | 减少 8 次 |
+
+参数池复用后，完整 benchmark 的中位数为路由 JSON 1042 ns/op、1499 B/op、18 allocs/op，
+中间件链 2396 ns/op、3071 B/op、43 allocs/op。

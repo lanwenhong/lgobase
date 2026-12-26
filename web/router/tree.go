@@ -144,6 +144,13 @@ func (t *Table) Routes() []Route {
 // method, allowed contains those methods and value is nil. An empty allowed
 // slice means the path was not registered at all.
 func (t *Table) Match(method, path string) (value any, params Params, allowed []string, ok bool) {
+	return t.MatchWithParams(method, path, nil)
+}
+
+// MatchWithParams is Match with caller-provided parameter storage. The
+// storage is reused when it has enough capacity, while the returned Params
+// remains valid until the caller reuses that storage.
+func (t *Table) MatchWithParams(method, path string, params Params) (value any, matchedParams Params, allowed []string, ok bool) {
 	if t == nil {
 		return nil, nil, nil, false
 	}
@@ -155,7 +162,7 @@ func (t *Table) Match(method, path string) (value any, params Params, allowed []
 	method, err = normalizeMethod(method)
 	if err == nil {
 		if tree := t.methods[method]; tree != nil {
-			if matched, found := tree.root.match(parts, 0, nil); found {
+			if matched, found := tree.root.match(parts, 0, params[:0]); found {
 				return matched.value, matched.params, nil, true
 			}
 		}

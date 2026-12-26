@@ -79,3 +79,21 @@ func TestTableSnapshotsAreIndependent(t *testing.T) {
 		t.Fatalf("new snapshot = %#v %v", value, ok)
 	}
 }
+
+func TestTableMatchWithParamsReusesCallerStorage(t *testing.T) {
+	table, err := router.New().Add("GET", "/items/:id/:name", "matched")
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage := make(router.Params, 0, 4)
+	value, params, allowed, ok := table.MatchWithParams("GET", "/items/42/alice", storage)
+	if !ok || value != "matched" || len(allowed) != 0 || len(params) != 2 {
+		t.Fatalf("match = %#v %#v %#v %v", value, params, allowed, ok)
+	}
+	if &params[:1][0] != &storage[:1][0] {
+		t.Fatal("route parameters did not reuse caller storage")
+	}
+	if params[0].Value != "42" || params[1].Value != "alice" {
+		t.Fatalf("params = %#v", params)
+	}
+}
