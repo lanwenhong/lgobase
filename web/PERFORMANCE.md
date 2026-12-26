@@ -66,6 +66,7 @@ lgobase 的内存分配和分配次数仍然更高。结果只代表内存内的
 | --- | ---: | ---: | ---: |
 | 静态路径 `/health/live` | 140 ns/op，48 B/op，1 alloc/op | 25 ns/op，0 B/op，0 allocs/op | 约 5.6 倍 |
 | 参数路径 `/health/:id` | 145 ns/op，80 B/op，2 allocs/op | 28 ns/op，0 B/op，0 allocs/op | 约 5.2 倍 |
+| 多参数路径 `/items/:a/.../:h` | 379 ns/op，784 B/op，6 allocs/op | 69 ns/op，0 B/op，0 allocs/op | 约 5.5 倍 |
 
 这组结果说明路由专用优化还需要继续处理参数对象和 Context 热路径。P0-3 已经消除了
 处理器链组合的一部分分配。
@@ -81,3 +82,14 @@ lgobase 的内存分配和分配次数仍然更高。结果只代表内存内的
 | 恢复 + Request ID + Trace + JSON | 45 allocs/op，3133 B/op | 44 allocs/op，3101 B/op | 45 → 44 |
 | 参数路由专用 | 3 allocs/op，88 B/op | 2 allocs/op，80 B/op | 3 → 2 |
 | 静态路由专用 | 2 allocs/op，56 B/op | 1 alloc/op，48 B/op | 2 → 1 |
+
+## P0-4 路由参数存储减少复制
+
+多参数路径的 `appendParams` 改为复用已有容量，避免每个参数段复制前面全部参数。三轮旧版
+对照与五轮优化后结果如下。
+
+| 指标 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| 耗时 | 566 ns/op | 379 ns/op | 减少约 33.0% |
+| 内存 | 1457 B/op | 784 B/op | 减少约 46.2% |
+| 分配次数 | 10 | 6 | 减少 4 次 |

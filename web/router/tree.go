@@ -212,9 +212,7 @@ func (n *node) match(parts []string, index int, params Params) (*routeMatch, boo
 }
 
 func appendParams(params Params, param Param) Params {
-	result := make(Params, len(params), len(params)+1)
-	copy(result, params)
-	return append(result, param)
+	return append(params, param)
 }
 
 func cloneTable(source *Table) *Table {

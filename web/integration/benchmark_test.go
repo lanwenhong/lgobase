@@ -144,6 +144,41 @@ func BenchmarkGinRouteOnlyParam(b *testing.B) {
 	}
 }
 
+func BenchmarkLgoRouteOnlyMultiParam(b *testing.B) {
+	engine := web.New()
+	if err := engine.GET("/items/:a/:b/:c/:d/:e/:f/:g/:h", func(c *web.Context) { c.Status(http.StatusNoContent) }); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/items/1/2/3/4/5/6/7/8", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinRouteOnlyMultiParam(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.GET("/items/:a/:b/:c/:d/:e/:f/:g/:h", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	request := httptest.NewRequest(http.MethodGet, "/items/1/2/3/4/5/6/7/8", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
 func BenchmarkLgoRouteOnlyStatic(b *testing.B) {
 	engine := web.New()
 	if err := engine.GET("/health/live", func(c *web.Context) { c.Status(http.StatusNoContent) }); err != nil {
