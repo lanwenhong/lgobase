@@ -147,7 +147,8 @@ func (t *Table) Match(method, path string) (value any, params Params, allowed []
 	if t == nil {
 		return nil, nil, nil, false
 	}
-	parts, err := parseRequestPath(path)
+	var requestParts [8]string
+	parts, err := parseRequestPath(path, requestParts[:0])
 	if err != nil {
 		return nil, nil, nil, false
 	}
@@ -287,8 +288,25 @@ func parsePattern(path string) ([]segment, error) {
 	return result, nil
 }
 
-func parseRequestPath(path string) ([]string, error) {
-	return parsePath(path)
+func parseRequestPath(path string, parts []string) ([]string, error) {
+	if path == "" || !strings.HasPrefix(path, "/") || strings.ContainsAny(path, "?#") {
+		return nil, ErrInvalidPath
+	}
+	if path == "/" {
+		return nil, nil
+	}
+	start := 1
+	for index := 1; index <= len(path); index++ {
+		if index != len(path) && path[index] != '/' {
+			continue
+		}
+		if index == start {
+			return nil, ErrInvalidPath
+		}
+		parts = append(parts, path[start:index])
+		start = index + 1
+	}
+	return parts, nil
 }
 
 func parsePath(path string) ([]string, error) {
