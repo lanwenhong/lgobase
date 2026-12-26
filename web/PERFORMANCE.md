@@ -56,3 +56,16 @@ lgobase 的内存分配和分配次数仍然更高。结果只代表内存内的
 | --- | ---: | ---: | ---: | ---: |
 | 路由 + JSON | 1064 ns/op，1809 B/op | 1055 ns/op，1538 B/op | 减少 271 B/op | 22 → 20 |
 | 恢复 + Request ID + Trace + JSON | 2521 ns/op，3435 B/op | 2446 ns/op，3133 B/op | 减少 302 B/op | 48 → 45 |
+
+## 路由专用对比
+
+为单独评估路由分发，新增了空响应写入器，排除 JSON 编码和 `httptest.ResponseRecorder` 的影响。
+这组 benchmark 仍包含框架的请求 Context 和响应包装流程，但不包含 JSON、业务逻辑和中间件。
+
+| 路由类型 | lgobase | Gin | lgobase 耗时差异 |
+| --- | ---: | ---: | ---: |
+| 静态路径 `/health/live` | 160 ns/op，56 B/op，2 allocs/op | 25 ns/op，0 B/op，0 allocs/op | 约 6.4 倍 |
+| 参数路径 `/health/:id` | 171 ns/op，88 B/op，3 allocs/op | 33 ns/op，0 B/op，0 allocs/op | 约 5.1 倍 |
+
+这组结果说明路由专用优化需要继续处理请求链组合、参数对象和 Context 热路径。下一项 P0-3
+会直接使用这组 benchmark 复测。

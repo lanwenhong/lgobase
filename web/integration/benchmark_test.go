@@ -109,6 +109,107 @@ func BenchmarkGinComparableMiddlewareChain(b *testing.B) {
 	}
 }
 
+func BenchmarkLgoRouteOnlyParam(b *testing.B) {
+	engine := web.New()
+	if err := engine.GET("/health/:id", func(c *web.Context) { c.Status(http.StatusNoContent) }); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/health/42", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinRouteOnlyParam(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.GET("/health/:id", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	request := httptest.NewRequest(http.MethodGet, "/health/42", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkLgoRouteOnlyStatic(b *testing.B) {
+	engine := web.New()
+	if err := engine.GET("/health/live", func(c *web.Context) { c.Status(http.StatusNoContent) }); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/health/live", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinRouteOnlyStatic(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.GET("/health/live", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	request := httptest.NewRequest(http.MethodGet, "/health/live", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+type benchmarkResponseWriter struct {
+	header http.Header
+	status int
+}
+
+func newBenchmarkResponseWriter() *benchmarkResponseWriter {
+	return &benchmarkResponseWriter{header: make(http.Header)}
+}
+
+func (w *benchmarkResponseWriter) reset() {
+	for key := range w.header {
+		delete(w.header, key)
+	}
+	w.status = 0
+}
+
+func (w *benchmarkResponseWriter) Header() http.Header { return w.header }
+
+func (w *benchmarkResponseWriter) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+}
+
+func (w *benchmarkResponseWriter) Write(body []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return len(body), nil
+}
+
 func comparableLgoEngine(withMiddleware bool) *web.Engine {
 	engine := web.New()
 	if withMiddleware {
