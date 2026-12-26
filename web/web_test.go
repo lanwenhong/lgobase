@@ -728,3 +728,36 @@ func TestContextPoolClearsRequestStateBetweenRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestPreparedRouteChainIncludesLateGlobalMiddleware(t *testing.T) {
+	engine := web.New()
+	called := 0
+	if err := engine.GET("/prepared", func(c *web.Context) {
+		called++
+		if called == 1 {
+			if value, ok := c.Get("middleware"); !ok || value != true {
+				t.Fatal("first global middleware was not included")
+			}
+		}
+		if called == 2 {
+			if value, ok := c.Get("second"); !ok || value != true {
+				t.Fatal("refreshed global middleware was not included")
+			}
+		}
+		_ = c.NoContent(http.StatusNoContent)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	engine.Use(func(c *web.Context) { c.Set("middleware", true); c.Next() })
+	first := httptest.NewRecorder()
+	engine.ServeHTTP(first, httptest.NewRequest(http.MethodGet, "/prepared", nil))
+	if first.Code != http.StatusNoContent || called != 1 {
+		t.Fatalf("first prepared response = %d, called=%d", first.Code, called)
+	}
+	engine.Use(func(c *web.Context) { c.Set("second", true); c.Next() })
+	second := httptest.NewRecorder()
+	engine.ServeHTTP(second, httptest.NewRequest(http.MethodGet, "/prepared", nil))
+	if second.Code != http.StatusNoContent || called != 2 {
+		t.Fatalf("second prepared response = %d, called=%d", second.Code, called)
+	}
+}

@@ -15,13 +15,14 @@ import (
 // Engine is the HTTP application handler with an immutable route-table
 // snapshot for lock-free request matching.
 type Engine struct {
-	handlers  atomic.Value // stores []HandlerFunc
-	routes    atomic.Value // stores *router.Table
-	templates atomic.Value // stores *rendererBox
-	errors    atomic.Value // stores *errorHandlerBox
-	binding   atomic.Value // stores *binding.Config
-	routeMu   sync.Mutex
-	started   atomic.Bool
+	handlers       atomic.Value // stores []HandlerFunc
+	routes         atomic.Value // stores *router.Table
+	templates      atomic.Value // stores *rendererBox
+	errors         atomic.Value // stores *errorHandlerBox
+	binding        atomic.Value // stores *binding.Config
+	handlerVersion atomic.Uint64
+	routeMu        sync.Mutex
+	started        atomic.Bool
 }
 
 // ErrorHandler customizes the JSON error response generated for routing
@@ -36,6 +37,16 @@ type rendererBox struct {
 	renderer render.Renderer
 }
 
+type routeEntry struct {
+	local    []HandlerFunc
+	prepared atomic.Value // stores preparedRouteChain
+}
+
+type preparedRouteChain struct {
+	version  uint64
+	handlers []HandlerFunc
+}
+
 var _ http.Handler = (*Engine)(nil)
 
 // New creates an HTTP engine with an empty handler chain.
@@ -46,6 +57,7 @@ func New() *Engine {
 	e.errors.Store(&errorHandlerBox{handler: defaultErrorHandler})
 	config := binding.DefaultConfig()
 	e.binding.Store(&config)
+	e.handlerVersion.Store(1)
 	return e
 }
 
@@ -69,6 +81,7 @@ func (e *Engine) Use(handlers ...HandlerFunc) {
 		next = append(next, handler)
 	}
 	e.handlers.Store(next)
+	e.handlerVersion.Add(1)
 }
 
 func (e *Engine) handlerSnapshot() []HandlerFunc {
@@ -119,10 +132,10 @@ func (e *Engine) handleMethods(methods []string, path string, handlers []Handler
 	}
 	current := e.routeSnapshot()
 	next := current
-	chain := append([]HandlerFunc(nil), handlers...)
+	entry := &routeEntry{local: append([]HandlerFunc(nil), handlers...)}
 	for _, method := range methods {
 		var err error
-		next, err = next.Add(method, path, chain)
+		next, err = next.Add(method, path, entry)
 		if err != nil {
 			return err
 		}
@@ -327,15 +340,12 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		}
 		return
 	}
-	routeHandlers, ok := value.([]HandlerFunc)
-	if !ok {
+	entry, ok := value.(*routeEntry)
+	if !ok || entry == nil {
 		writer.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	handlers := e.handlerSnapshot()
-	chain := make([]HandlerFunc, 0, len(handlers)+len(routeHandlers))
-	chain = append(chain, handlers...)
-	chain = append(chain, routeHandlers...)
+	chain := e.preparedChain(entry)
 	context := newContext(writer, request, chain)
 	defer context.release()
 	context.setParams(params)
@@ -345,6 +355,22 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	if context.Written() {
 		return
 	}
+}
+
+func (e *Engine) preparedChain(entry *routeEntry) []HandlerFunc {
+	version := e.handlerVersion.Load()
+	if cached := entry.prepared.Load(); cached != nil {
+		chain := cached.(preparedRouteChain)
+		if chain.version == version {
+			return chain.handlers
+		}
+	}
+	global := e.handlerSnapshot()
+	handlers := make([]HandlerFunc, 0, len(global)+len(entry.local))
+	handlers = append(handlers, global...)
+	handlers = append(handlers, entry.local...)
+	entry.prepared.Store(preparedRouteChain{version: version, handlers: handlers})
+	return handlers
 }
 
 // Handler returns the engine as a standard HTTP handler.

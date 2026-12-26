@@ -67,5 +67,17 @@ lgobase 的内存分配和分配次数仍然更高。结果只代表内存内的
 | 静态路径 `/health/live` | 160 ns/op，56 B/op，2 allocs/op | 25 ns/op，0 B/op，0 allocs/op | 约 6.4 倍 |
 | 参数路径 `/health/:id` | 171 ns/op，88 B/op，3 allocs/op | 33 ns/op，0 B/op，0 allocs/op | 约 5.1 倍 |
 
-这组结果说明路由专用优化需要继续处理请求链组合、参数对象和 Context 热路径。下一项 P0-3
-会直接使用这组 benchmark 复测。
+这组结果说明路由专用优化需要继续处理请求链组合、参数对象和 Context 热路径。P0-3 已直接
+使用这组 benchmark 完成复测。
+
+## P0-3 处理器链预组合
+
+每条路由缓存全局中间件和路由处理器组成的完整链，`Use` 更新时按版本刷新。路由专用基准
+和完整请求基准均重新运行五轮并取中位数。
+
+| 场景 | 优化前 | 优化后 | 分配次数变化 |
+| --- | ---: | ---: | ---: |
+| 路由 + JSON | 20 allocs/op，1538 B/op | 19 allocs/op，1530 B/op | 20 → 19 |
+| 恢复 + Request ID + Trace + JSON | 45 allocs/op，3133 B/op | 44 allocs/op，3101 B/op | 45 → 44 |
+| 参数路由专用 | 3 allocs/op，88 B/op | 2 allocs/op，80 B/op | 3 → 2 |
+| 静态路由专用 | 2 allocs/op，56 B/op | 1 alloc/op，48 B/op | 2 → 1 |
