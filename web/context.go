@@ -292,7 +292,11 @@ func (c *Context) SetDB(db *orm.DB) {
 	}
 	c.db = db
 	if c.Request != nil {
-		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), dbContextKey{}, db))
+		dependencies, requestContext, created := requestDependencies(c.Request.Context())
+		dependencies.db = db
+		if created {
+			c.Request = c.Request.WithContext(requestContext)
+		}
 	}
 }
 
@@ -311,7 +315,11 @@ func (c *Context) SetRouter(router *orm.Router) {
 	}
 	c.router = router
 	if c.Request != nil {
-		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), routerContextKey{}, router))
+		dependencies, requestContext, created := requestDependencies(c.Request.Context())
+		dependencies.router = router
+		if created {
+			c.Request = c.Request.WithContext(requestContext)
+		}
 	}
 }
 
@@ -325,6 +333,31 @@ func (c *Context) Router() (*orm.Router, bool) {
 
 type dbContextKey struct{}
 type routerContextKey struct{}
+
+type requestDependenciesContext struct {
+	context.Context
+	db     *orm.DB
+	router *orm.Router
+}
+
+func (c *requestDependenciesContext) Value(key any) any {
+	switch key {
+	case dbContextKey{}:
+		return c.db
+	case routerContextKey{}:
+		return c.router
+	default:
+		return c.Context.Value(key)
+	}
+}
+
+func requestDependencies(requestContext context.Context) (*requestDependenciesContext, context.Context, bool) {
+	if dependencies, ok := requestContext.(*requestDependenciesContext); ok {
+		return dependencies, requestContext, false
+	}
+	dependencies := &requestDependenciesContext{Context: requestContext}
+	return dependencies, dependencies, true
+}
 
 // DBFromContext retrieves an ORM database previously installed by SetDB.
 func DBFromContext(ctx context.Context) (*orm.DB, bool) {

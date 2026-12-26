@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/lanwenhong/lgobase/orm"
 	"github.com/lanwenhong/lgobase/web"
 	"github.com/lanwenhong/lgobase/web/binding"
 	"github.com/lanwenhong/lgobase/web/render"
@@ -158,6 +159,34 @@ func TestResponseCannotBeWrittenTwice(t *testing.T) {
 	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
 	if recorder.Code != http.StatusOK || recorder.Body.String() != "first" {
 		t.Fatalf("response = %d %q", recorder.Code, recorder.Body.String())
+	}
+}
+
+func TestContextSetDBAndRouterKeepsLatestRequestDependencies(t *testing.T) {
+	firstDB := &orm.DB{}
+	secondDB := &orm.DB{}
+	firstRouter := &orm.Router{}
+	secondRouter := &orm.Router{}
+	engine := web.New()
+	if err := engine.GET("/dependencies", func(c *web.Context) {
+		c.SetDB(firstDB)
+		c.SetRouter(firstRouter)
+		c.SetDB(secondDB)
+		c.SetRouter(secondRouter)
+		if db, ok := web.DBFromContext(c.RequestContext()); !ok || db != secondDB {
+			t.Fatalf("request database = %p, %v", db, ok)
+		}
+		if router, ok := web.RouterFromContext(c.RequestContext()); !ok || router != secondRouter {
+			t.Fatalf("request router = %p, %v", router, ok)
+		}
+		_ = c.NoContent(http.StatusNoContent)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/dependencies", nil))
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status = %d", recorder.Code)
 	}
 }
 

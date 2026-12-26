@@ -127,6 +127,16 @@ allocs/op。CPU profile 的主要成本是 RequestID 和 TraceContext 使用 UUI
 32 allocs/op、2574 降到 2237 B/op，五轮中位数耗时从 2331 降到 2288 ns/op。状态隔离、
 竞态测试和 `go vet` 均通过。
 
+### P1-5 ORM 依赖 Context 合并（已完成）
+
+`WithORM` 连续调用 `SetDB` 和 `SetRouter` 时，原先会创建两次 `Request.WithContext`。可以
+让两个依赖复用同一个请求包装器，同时保留 `DBFromContext` 和 `RouterFromContext` 的读取
+方式。
+
+本次增加请求依赖 Context，连续设置依赖时只创建一次 Request 副本。专用 benchmark 从
+405.9 ns/op、993 B/op、9 allocs/op 降到 324.0 ns/op、608 B/op、7 allocs/op。重复设置时
+最新 DB 和 Router 值的行为测试、竞态测试和 `go vet` 均通过。
+
 ## 单项交付流程
 
 1. 运行基线 benchmark 并保存原始输出。
@@ -139,5 +149,5 @@ allocs/op。CPU profile 的主要成本是 RequestID 和 TraceContext 使用 UUI
 
 ## 当前建议顺序
 
-P0-1 至 P0-5、P1-1 至 P1-4 已完成。下一项根据 profile 评估 `Request.WithContext` 的请求
-期开销，同时保持 RequestID、TraceContext 的兼容键和安全随机性。
+P0-1 至 P0-5、P1-1 至 P1-5 已完成。下一项继续评估 Timeout 等中间件中的
+`Request.WithContext` 请求期开销，只有在不改变标准 `c.Request.Context()` 语义时才进行合并。

@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
+	"github.com/lanwenhong/lgobase/orm"
 	"github.com/lanwenhong/lgobase/web"
 	"github.com/lanwenhong/lgobase/web/middleware"
 )
@@ -104,6 +105,24 @@ func BenchmarkGinComparableMiddlewareChain(b *testing.B) {
 		recorder := httptest.NewRecorder()
 		engine.ServeHTTP(recorder, request)
 		if recorder.Code != http.StatusOK {
+			b.Fatalf("status = %d", recorder.Code)
+		}
+	}
+}
+
+func BenchmarkLgoORMMiddlewareChain(b *testing.B) {
+	engine := web.New()
+	engine.Use(middleware.WithORM(&orm.DB{}, &orm.Router{}))
+	if err := engine.GET("/health", func(c *web.Context) { _ = c.NoContent(http.StatusNoContent) }); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusNoContent {
 			b.Fatalf("status = %d", recorder.Code)
 		}
 	}

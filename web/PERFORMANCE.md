@@ -181,3 +181,17 @@ CPU profile 的主要热点是 RequestID 和 TraceContext 为每个请求生成 
 
 本轮 Gin 中位数为 2315 ns/op、2972 B/op、41 allocs/op。lgobase 的耗时略低于 Gin，
 内存少约 24.7%，分配少 9 次。状态隔离和大 map 释放路径均通过测试。
+
+## P1-5 ORM 依赖 Context 合并
+
+`WithORM` 同时注入 DB 和 Router 时，`SetDB` 和 `SetRouter` 现在共享同一个请求依赖 Context，
+避免为两个依赖分别复制 `http.Request`。重复设置时后写入的依赖会覆盖 Context 中的旧值。
+
+| 指标 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| ORM middleware 耗时 | 405.9 ns/op | 324.0 ns/op | 减少约 20.2% |
+| ORM middleware 内存 | 993 B/op | 608 B/op | 减少约 38.8% |
+| ORM middleware 分配次数 | 9 | 7 | 减少 2 次 |
+
+该 benchmark 使用零值 DB 和 Router，仅测量依赖注入与请求处理开销，不执行数据库操作。
+现有 ORM 注入和上下文读取测试继续通过。
