@@ -21,7 +21,7 @@ type Engine struct {
 	errors         atomic.Value // stores *errorHandlerBox
 	binding        atomic.Value // stores *binding.Config
 	handlerVersion atomic.Uint64
-	paramPool      sync.Pool // stores *router.Params
+	contextPool    sync.Pool // stores *Context
 	routeMu        sync.Mutex
 	started        atomic.Bool
 }
@@ -59,10 +59,7 @@ func New() *Engine {
 	config := binding.DefaultConfig()
 	e.binding.Store(&config)
 	e.handlerVersion.Store(1)
-	e.paramPool.New = func() any {
-		params := make(router.Params, 0, 8)
-		return &params
-	}
+	e.contextPool.New = func() any { return new(Context) }
 	return e
 }
 
@@ -312,16 +309,14 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 	e.started.Store(true)
 	table := e.routeSnapshot()
-	pooledParams := e.paramPool.Get().(*router.Params)
-	paramsStorage := (*pooledParams)[:0]
-	defer func() {
-		*pooledParams = paramsStorage[:0]
-		e.paramPool.Put(pooledParams)
-	}()
+	context := newContext(&e.contextPool, writer, request, nil)
+	defer context.release(&e.contextPool)
+	paramsStorage := context.paramsStorage[:0]
 	value, params, allowed, matched := table.MatchWithParams(request.Method, request.URL.Path, paramsStorage)
 	if cap(params) > cap(paramsStorage) {
 		paramsStorage = params
 	}
+	context.paramsStorage = paramsStorage[:0]
 	if !matched {
 		handlers := e.handlerSnapshot()
 		chain := make([]HandlerFunc, 0, len(handlers)+1)
@@ -331,8 +326,7 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			chain = append(chain, func(context *Context) {
 				e.writeError(context, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 			})
-			context := newContext(writer, request, chain)
-			defer context.release()
+			context.handlers = chain
 			context.setRenderer(e.templateSnapshot())
 			context.setBindingConfig(e.bindingConfig())
 			context.Next()
@@ -344,8 +338,7 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		chain = append(chain, func(context *Context) {
 			e.writeError(context, http.StatusNotFound, "not_found", "route not found")
 		})
-		context := newContext(writer, request, chain)
-		defer context.release()
+		context.handlers = chain
 		context.setRenderer(e.templateSnapshot())
 		context.setBindingConfig(e.bindingConfig())
 		context.Next()
@@ -360,8 +353,7 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	chain := e.preparedChain(entry)
-	context := newContext(writer, request, chain)
-	defer context.release()
+	context.handlers = chain
 	context.setParams(params)
 	context.setRenderer(e.templateSnapshot())
 	context.setBindingConfig(e.bindingConfig())

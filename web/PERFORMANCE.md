@@ -23,8 +23,8 @@ go test ./web/integration -run '^$' \
 
 | 场景 | lgobase 耗时 | Gin 耗时 | 耗时差异 | lgobase 内存 | Gin 内存 | 内存差异 | lgobase 分配 | Gin 分配 | 分配差异 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 路由 + JSON | 1064 ns/op | 981 ns/op | +8.5% | 1451 B/op | 1450 B/op | +0.1% | 17 | 17 | 0% |
-| 恢复 + Request ID + Trace + JSON | 2268 ns/op | 2424 ns/op | -6.4% | 2205 B/op | 2972 B/op | -25.8% | 32 | 41 | -22.0% |
+| 路由 + JSON | 1063 ns/op | 1003 ns/op | +6.0% | 1450 B/op | 1450 B/op | 0% | 17 | 17 | 0% |
+| 恢复 + Request ID + Trace + JSON | 2294 ns/op | 2365 ns/op | -3.0% | 2204 B/op | 2972 B/op | -25.9% | 32 | 41 | -22.0% |
 
 ## 结论
 
@@ -145,6 +145,21 @@ go test ./web/integration -run '^$' \
 
 当前静态路由仍比 Gin 的约 24 ns/op 高，剩余成本主要在 Engine 的 Context、ResponseWriter
 和处理器链准备流程。参数路由保持原树匹配，未改变参数顺序和通配符语义。
+
+## P0-8 Engine 级 Context 与参数存储合并
+
+Context 现在由 Engine 自己的池管理，参数存储放在 Context 内部。请求只需要获取一次池对象，
+参数匹配结果直接留在同一个 Context 的预分配空间中。
+
+| 场景 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| 静态路由 | 110.5 ns/op | 96.5 ns/op | 减少约 12.7% |
+| 单参数路由 | 149.6 ns/op | 125.8 ns/op | 减少约 15.9% |
+| 多参数路由 | 258 ns/op，1 alloc/op | 248 ns/op，1 alloc/op | 减少约 3.9% |
+| 路由 + JSON | 1064 ns/op | 1063 ns/op | 基本持平 |
+
+静态和参数路由仍保持 0 allocs/op，多参数路由保持 1 alloc/op。Context 池清理、参数复用、
+跨 Engine 状态隔离和竞态测试均通过。
 
 ## P1-1 请求上下文注入优化
 

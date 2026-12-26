@@ -7,8 +7,8 @@
 
 | 场景 | lgobase 耗时 | Gin 耗时 | lgobase 内存 | Gin 内存 | lgobase 分配 | Gin 分配 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 路由 + JSON | 1064 ns/op | 981 ns/op | 1451 B/op | 1450 B/op | 17 | 17 |
-| 恢复 + Request ID + Trace + JSON | 2268 ns/op | 2424 ns/op | 2205 B/op | 2972 B/op | 32 | 41 |
+| 路由 + JSON | 1063 ns/op | 1003 ns/op | 1450 B/op | 1450 B/op | 17 | 17 |
+| 恢复 + Request ID + Trace + JSON | 2294 ns/op | 2365 ns/op | 2204 B/op | 2972 B/op | 32 | 41 |
 
 基线来自 Apple M2、Go 1.27.5、Gin 1.11.0，每项运行 2 秒并重复 5 次，表格取中位数。
 
@@ -91,6 +91,16 @@ Header。为保持响应正确性和并发安全，已恢复 `Header.Set`，当�
 本次为静态路由增加完整路径 map，并在注册快照复制时同步复制。静态路由专用 benchmark
 从约 150 ns/op 降到约 110 ns/op，保持 0 allocs/op。路由快照、方法不匹配、404 和参数
 路由测试均通过。
+
+### P0-8 Engine 级 Context 与参数存储合并（已完成）
+
+现状是 Context 使用包级池，参数使用 Engine 级独立池。每次请求需要分别获取两个池对象，
+参数匹配完成后还要把参数切片交接给 Context。可以仿照 Gin，把参数存储放进 Engine 自己的
+Context 池中，让一次请求只获取一个池对象。
+
+本次将 Context 池移到 Engine，并把参数存储放入 Context。静态路由中位数从约 110 ns 降到
+96 ns，单参数路由从约 150 ns 降到 126 ns。多参数路由保持 1 alloc/op，完整 JSON 路由
+保持 17 allocs/op。请求状态隔离、跨 Engine 使用和竞态测试均通过。
 
 ### P1-1 请求上下文注入优化
 
@@ -176,5 +186,5 @@ RequestID 和 TraceContext 每次都会写入四个固定键，继续走通用 m
 
 ## 当前建议顺序
 
-P0-1 至 P0-4、P0-6、P0-7、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项继续评估 Timeout 等中间件中的
+P0-1 至 P0-4、P0-6 至 P0-8、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项继续评估 Timeout 等中间件中的
 `Request.WithContext` 请求期开销，只有在不改变标准 `c.Request.Context()` 语义时才进行合并。

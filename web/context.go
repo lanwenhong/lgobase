@@ -50,6 +50,7 @@ type Context struct {
 	specialValues   [4]any
 	specialValueSet uint8
 	params          Params
+	paramsStorage   Params
 	renderer        render.Renderer
 	binding         binding.Config
 	db              *orm.DB
@@ -60,11 +61,10 @@ type Context struct {
 }
 
 var (
-	contextPool        sync.Pool
 	responseWriterPool sync.Pool
 )
 
-func newContext(writer http.ResponseWriter, request *http.Request, handlers []HandlerFunc) *Context {
+func newContext(pool *sync.Pool, writer http.ResponseWriter, request *http.Request, handlers []HandlerFunc) *Context {
 	wrapped, _ := responseWriterPool.Get().(*responseWriter)
 	if wrapped == nil {
 		wrapped = new(responseWriter)
@@ -79,7 +79,7 @@ func newContext(writer http.ResponseWriter, request *http.Request, handlers []Ha
 	wrapped.hijacker, _ = writer.(http.Hijacker)
 	wrapped.pusher, _ = writer.(http.Pusher)
 
-	context, _ := contextPool.Get().(*Context)
+	context, _ := pool.Get().(*Context)
 	if context == nil {
 		context = new(Context)
 	}
@@ -93,6 +93,11 @@ func newContext(writer http.ResponseWriter, request *http.Request, handlers []Ha
 	context.specialValues = [4]any{}
 	context.specialValueSet = 0
 	context.params = nil
+	if cap(context.paramsStorage) < 8 {
+		context.paramsStorage = make(Params, 0, 8)
+	} else {
+		context.paramsStorage = context.paramsStorage[:0]
+	}
 	context.renderer = nil
 	context.binding = binding.Config{}
 	context.db = nil
@@ -120,7 +125,7 @@ func (c *Context) cleanup() {
 	c.cleanups = nil
 }
 
-func (c *Context) release() {
+func (c *Context) release(pool *sync.Pool) {
 	if c == nil {
 		return
 	}
@@ -140,13 +145,14 @@ func (c *Context) release() {
 	c.specialValues = [4]any{}
 	c.specialValueSet = 0
 	c.params = nil
+	c.paramsStorage = c.paramsStorage[:0]
 	c.renderer = nil
 	c.binding = binding.Config{}
 	c.db = nil
 	c.router = nil
 	c.response = nil
 	c.multipartForm = nil
-	contextPool.Put(c)
+	pool.Put(c)
 }
 
 // Next executes the remaining handlers in registration order. A handler can
