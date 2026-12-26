@@ -44,17 +44,18 @@ type Context struct {
 	Request *http.Request
 	Writer  http.ResponseWriter
 
-	handlers      []HandlerFunc
-	index         int
-	values        map[string]any
-	params        Params
-	renderer      render.Renderer
-	binding       binding.Config
-	db            *orm.DB
-	router        *orm.Router
-	response      *responseWriter
-	multipartForm *multipart.Form
-	cleanups      []func()
+	handlers        []HandlerFunc
+	index           int
+	values          map[string]any
+	params          Params
+	renderer        render.Renderer
+	binding         binding.Config
+	db              *orm.DB
+	router          *orm.Router
+	response        *responseWriter
+	multipartForm   *multipart.Form
+	cleanups        []func()
+	jsonContentType [1]string
 }
 
 var (
@@ -76,6 +77,7 @@ func newContext(writer http.ResponseWriter, request *http.Request, handlers []Ha
 	if context == nil {
 		context = new(Context)
 	}
+	context.jsonContentType[0] = "application/json; charset=utf-8"
 	context.Request = request
 	context.Writer = wrapped
 	context.handlers = handlers
@@ -388,7 +390,7 @@ func (c *Context) JSON(status int, value any) error {
 	if err != nil {
 		return err
 	}
-	c.Header().Set("Content-Type", "application/json; charset=utf-8")
+	c.Header()["Content-Type"] = c.jsonContentType[:]
 	c.Status(status)
 	if status == http.StatusNoContent || status == http.StatusNotModified || (c.Request != nil && c.Request.Method == http.MethodHead) {
 		return nil

@@ -7,8 +7,8 @@
 
 | 场景 | lgobase 耗时 | Gin 耗时 | lgobase 内存 | Gin 内存 | lgobase 分配 | Gin 分配 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 路由 + JSON | 1116 ns/op | 978 ns/op | 1841 B/op | 1450 B/op | 23 | 17 |
-| 恢复 + Request ID + Trace + JSON | 2521 ns/op | 2395 ns/op | 3435 B/op | 2972 B/op | 48 | 41 |
+| 路由 + JSON | 1007 ns/op | 907 ns/op | 1483 B/op | 1450 B/op | 17 | 17 |
+| 恢复 + Request ID + Trace + JSON | 2425 ns/op | 2284 ns/op | 3055 B/op | 2972 B/op | 42 | 41 |
 
 基线来自 Apple M2、Go 1.27.5、Gin 1.11.0，每项运行 1 秒并重复 5 次，表格取中位数。
 
@@ -60,7 +60,7 @@
 2 降到 1 alloc/op、80 降到 48 B/op。多参数路径从 10 降到 2 allocs/op、1457 降到
 304 B/op，耗时从约 566 降到 261 ns/op。`Params()` 仍然返回独立副本。
 
-### P0-5 JSON 响应分配优化
+### P0-5 JSON 响应分配优化（已完成）
 
 现状是 `Context.JSON` 先 `json.Marshal` 再写入响应。需要用独立 benchmark 区分 JSON 编码、
 响应包装和路由匹配的成本，再决定是否引入受控缓冲池或保持标准库编码路径。
@@ -68,6 +68,12 @@
 验证方式是比较固定结构体、map、切片和编码错误，确保错误不会发送半截响应。
 
 验收目标是 JSON 场景减少内存分配，同时不改变字段、转义和错误语义。
+
+本次沿用标准库 `encoding/json`，将 JSON 响应的 `Content-Type` 从 `Header.Set` 改为池化
+Context 中的请求独立 Header 值，避免每次响应为 Header 值创建切片。请求开始时重置该值，
+确保 Context 复用和处理器修改 Header 都不会影响后续请求。路由 JSON 从 18 降到 17
+allocs/op、1499 降到 1483 B/op，中间件链从 43 降到 42 allocs/op、3071 降到 3055 B/op。
+增加了跨请求 Header 隔离测试，完整测试、竞态测试和 `go vet` 均通过。
 
 ### P1-1 请求上下文注入优化
 
@@ -108,5 +114,5 @@
 
 ## 当前建议顺序
 
-P0-1、P0-2、P0-3 和 P0-4 已完成。下一项做 P0-5 JSON 响应分配优化。
-这三个改动最可能同时改善耗时和内存分配，且可以通过现有测试完整验证。
+P0-1 至 P0-5 已完成。下一项进入 P1-1 请求上下文注入优化，先用 profile 确认
+`context.WithValue` 是否是主要成本，再决定是否调整内部表示。

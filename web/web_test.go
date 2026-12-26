@@ -117,6 +117,32 @@ func TestEngineDefaultsToJSONNotFound(t *testing.T) {
 	}
 }
 
+func TestJSONContentTypeIsRequestLocal(t *testing.T) {
+	engine := web.New()
+	if err := engine.GET("/mutate", func(c *web.Context) {
+		if err := c.JSON(http.StatusOK, map[string]string{"status": "ok"}); err != nil {
+			t.Fatal(err)
+		}
+		c.Header()["Content-Type"][0] = "text/plain; charset=utf-8"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.GET("/normal", func(c *web.Context) {
+		if err := c.JSON(http.StatusOK, map[string]string{"status": "ok"}); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/mutate", nil))
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/normal", nil))
+	if got := recorder.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
+		t.Fatalf("content type leaked between requests = %q", got)
+	}
+}
+
 func TestResponseCannotBeWrittenTwice(t *testing.T) {
 	engine := web.New()
 	engine.Use(func(c *web.Context) {

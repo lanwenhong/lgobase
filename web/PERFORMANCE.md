@@ -23,13 +23,13 @@ go test ./web/integration -run '^$' \
 
 | 场景 | lgobase 耗时 | Gin 耗时 | 耗时差异 | lgobase 内存 | Gin 内存 | 内存差异 | lgobase 分配 | Gin 分配 | 分配差异 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 路由 + JSON | 1116 ns/op | 978 ns/op | +14.1% | 1841 B/op | 1450 B/op | +27.0% | 23 | 17 | +35.3% |
-| 恢复 + Request ID + Trace + JSON | 2521 ns/op | 2395 ns/op | +5.3% | 3435 B/op | 2972 B/op | +15.6% | 48 | 41 | +17.1% |
+| 路由 + JSON | 1007 ns/op | 907 ns/op | +11.1% | 1483 B/op | 1450 B/op | +2.3% | 17 | 17 | 0% |
+| 恢复 + Request ID + Trace + JSON | 2425 ns/op | 2284 ns/op | +6.2% | 3055 B/op | 2972 B/op | +2.8% | 42 | 41 | +2.4% |
 
 ## 结论
 
-这组测试中 Gin 仍然更快，尤其是纯路由 JSON 场景。中间件链的耗时差距已经较小，但
-lgobase 的内存分配和分配次数仍然更高。结果只代表内存内的框架处理开销，不包含数据库、
+这组测试中 Gin 仍然更快，尤其是纯路由 JSON 场景。两者在路由 JSON 中的分配次数已经相同，
+lgobase 的内存分配仍略高。结果只代表内存内的框架处理开销，不包含数据库、
 日志 I/O、网络传输和业务逻辑。
 
 基准代码位于 `web/integration/benchmark_test.go`。后续优化应优先检查 `Context` 创建、
@@ -96,3 +96,24 @@ lgobase 的内存分配和分配次数仍然更高。结果只代表内存内的
 
 参数池复用后，完整 benchmark 的中位数为路由 JSON 1042 ns/op、1499 B/op、18 allocs/op，
 中间件链 2396 ns/op、3071 B/op、43 allocs/op。
+
+## P0-5 JSON 响应分配优化
+
+`Context.JSON` 仍使用标准库 `encoding/json.Marshal`，本次只优化响应 Header 的热路径。
+`Content-Type` 使用池化 Context 中的独立单元素数组，避免 `Header.Set` 创建请求期切片，
+并在每个请求开始时重置，防止 Context 复用时泄漏处理器对 Header 的修改。
+
+五轮 benchmark 取中位数，命令使用 2 秒预热和采样时间。
+
+| 场景 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| 路由 + JSON 耗时 | 1042 ns/op | 1007 ns/op | 减少约 3.4% |
+| 路由 + JSON 内存 | 1499 B/op | 1483 B/op | 减少约 1.1% |
+| 路由 + JSON 分配次数 | 18 | 17 | 减少 1 次 |
+| 中间件链耗时 | 2396 ns/op | 2425 ns/op | 增加约 1.2%，在本机波动范围内 |
+| 中间件链内存 | 3071 B/op | 3055 B/op | 减少约 0.5% |
+| 中间件链分配次数 | 43 | 42 | 减少 1 次 |
+
+对应的最终 Gin 对比基线是路由 JSON 907 ns/op、1450 B/op、17 allocs/op，中间件链
+2284 ns/op、2972 B/op、41 allocs/op。新增 Header 跨请求隔离测试，`go test ./web/...`、
+`go test -race ./web/...` 和 `go vet ./web/...` 均通过。
