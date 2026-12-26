@@ -42,8 +42,11 @@ type Route struct {
 }
 
 type methodTree struct {
-	root  *node
-	exact map[string]any
+	root        *node
+	exact       map[string]any
+	exactPath   string
+	exactValue  any
+	exactSingle bool
 }
 
 type node struct {
@@ -137,6 +140,13 @@ func (t *Table) Add(method, path string, value any) (*Table, error) {
 			tree.exact = make(map[string]any)
 		}
 		tree.exact[path] = value
+		if len(tree.exact) == 1 {
+			tree.exactPath = path
+			tree.exactValue = value
+			tree.exactSingle = true
+		} else {
+			tree.exactSingle = false
+		}
 	}
 	next.routes = append(next.routes, Route{Method: method, Path: path})
 	return next, nil
@@ -184,6 +194,12 @@ func (t *Table) MatchStatic(method, path string) (value any, ok bool) {
 		}
 	}
 	if tree == nil {
+		return nil, false
+	}
+	if tree.exactSingle {
+		if tree.exactPath == path {
+			return tree.exactValue, true
+		}
 		return nil, false
 	}
 	value, ok = tree.exact[path]
@@ -281,7 +297,12 @@ func cloneTable(source *Table) *Table {
 	result := New()
 	result.routes = append(result.routes, source.routes...)
 	for method, tree := range source.methods {
-		cloned := &methodTree{root: cloneNode(tree.root)}
+		cloned := &methodTree{
+			root:        cloneNode(tree.root),
+			exactPath:   tree.exactPath,
+			exactValue:  tree.exactValue,
+			exactSingle: tree.exactSingle,
+		}
 		if len(tree.exact) > 0 {
 			cloned.exact = make(map[string]any, len(tree.exact))
 			for path, value := range tree.exact {
