@@ -182,6 +182,15 @@ RequestID 和 TraceContext 每次都会写入四个固定键，继续走通用 m
 本次为大写方法增加直接索引路径。单参数路由中位数从约 126 ns 降到 103 ns，静态路由从
 约 96 ns 降到 88 ns，均保持 0 allocs/op。多参数路由样本波动较大，暂未计入稳定收益。
 
+### P0-10 静态路由 Engine 快路径（已完成）
+
+静态路由命中后不需要参数池、路径分段或参数匹配。可以在 Engine 中先查询静态索引，命中后
+直接创建 Context 并执行处理器链，参数和通配符请求继续使用完整匹配流程。
+
+本次增加 `MatchStatic` 并在 `ServeHTTP` 中使用静态专用分支。静态 route-only benchmark
+从约 88 ns/op 降到 81 ns/op，保持 0 allocs/op。完整 JSON 参数路由没有回退，404、405、
+处理器状态写入和竞态测试均通过。
+
 ## 单项交付流程
 
 1. 运行基线 benchmark 并保存原始输出。
@@ -194,5 +203,5 @@ RequestID 和 TraceContext 每次都会写入四个固定键，继续走通用 m
 
 ## 当前建议顺序
 
-P0-1 至 P0-4、P0-6 至 P0-9、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项继续评估 Timeout 等中间件中的
+P0-1 至 P0-4、P0-6 至 P0-10、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项继续评估 Timeout 等中间件中的
 `Request.WithContext` 请求期开销，只有在不改变标准 `c.Request.Context()` 语义时才进行合并。

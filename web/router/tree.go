@@ -156,6 +156,27 @@ func (t *Table) Match(method, path string) (value any, params Params, allowed []
 	return t.MatchWithParams(method, path, nil)
 }
 
+// MatchStatic checks only the exact static route index. It avoids request path
+// parsing and parameter storage setup for the common static-route case.
+func (t *Table) MatchStatic(method, path string) (value any, ok bool) {
+	if t == nil {
+		return nil, false
+	}
+	tree := t.methods[method]
+	if tree == nil {
+		normalized, err := normalizeMethod(method)
+		if err != nil {
+			return nil, false
+		}
+		tree = t.methods[normalized]
+	}
+	if tree == nil {
+		return nil, false
+	}
+	value, ok = tree.exact[path]
+	return value, ok
+}
+
 // MatchWithParams is Match with caller-provided parameter storage. The
 // storage is reused when it has enough capacity, while the returned Params
 // remains valid until the caller reuses that storage.
