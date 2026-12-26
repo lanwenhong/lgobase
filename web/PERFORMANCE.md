@@ -150,3 +150,20 @@ RequestID 和 TraceContext 原先分别创建多层 `context.WithValue`，同时
 
 完整路由 JSON 和中间件链 benchmark 的分配、内存和耗时均在本机波动范围内，没有回退。
 现有流式响应、标准 Writer 能力、Hijack 失败路径和 Context 回收测试继续通过。
+
+## P1-3 并发 benchmark 和 profile 复核
+
+新增 `RunParallel` benchmark，使用每个 goroutine 独立的响应写入器，避免测试写入器本身
+形成共享状态。以下是 1 线程和 8 线程各运行三轮的中位数，8 线程结果用于检查并发扩展性。
+
+| 场景 | CPU | lgobase | Gin | lgobase 内存 / 分配 | Gin 内存 / 分配 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 路由 JSON | 1 | 978 ns/op | 856 ns/op | 488 B/op，9 | 456 B/op，9 |
+| 路由 JSON | 8 | 362 ns/op | 325 ns/op | 489 B/op，9 | 457 B/op，9 |
+| 中间件链 | 1 | 2428 ns/op | 2856 ns/op | 1544 B/op，26 | 1944 B/op，33 |
+| 中间件链 | 8 | 1956 ns/op | 2128 ns/op | 1549 B/op，26 | 1948 B/op，33 |
+
+CPU profile 的主要热点是 RequestID 和 TraceContext 为每个请求生成 UUID 时的系统随机数
+读取，这与 Gin 对照使用相同 UUID 逻辑。内存 profile 的主要分配来自 `Context.Set`、
+`Request.WithContext`、请求元数据包装和 JSON 编码。没有发现锁竞争热点，后续优化应先
+评估这些请求期分配，同时保持安全随机性和现有上下文兼容性。

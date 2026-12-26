@@ -103,7 +103,7 @@ key 的读取方式保持兼容。中间件链从 42 降到 34 allocs/op、3055 
 从 2.747 ns/op 降到 2.224 ns/op，减少约 19%。普通路由 JSON 和中间件链的完整基准没有
 回退，所有能力的现有行为测试、竞态测试和 `go vet` 均通过。
 
-### P1-3 并发 benchmark 和 pprof 复核
+### P1-3 并发 benchmark 和 pprof 复核（已完成）
 
 在串行 benchmark 达到稳定结果后，增加 `RunParallel`、CPU profile 和 memory profile。并发
 数据用于发现锁竞争，profile 用于确认优化没有只针对 benchmark 表面数字。
@@ -111,6 +111,12 @@ key 的读取方式保持兼容。中间件链从 42 降到 34 allocs/op、3055 
 验证方式是同一机器、同一 Go 版本、同一 Gin 版本重复运行，记录中位数和波动范围。
 
 验收目标是每次优化同时保留串行和并发结果，任何回退超过 5% 都需要解释。
+
+本次增加 Lgo 与 Gin 的 `RunParallel` 路由 JSON 和中间件链 benchmark，并采集 CPU、内存
+profile。8 线程下路由 JSON 约 362 ns/op、9 allocs/op，中间件链约 1956 ns/op、26
+allocs/op。CPU profile 的主要成本是 RequestID 和 TraceContext 使用 UUID 生成器时的系统
+随机数读取，内存 profile 的主要分配来自 `Context.Set`、`Request.WithContext` 和 JSON
+编码，没有发现锁竞争热点。该结果为后续优化提供了 profile 基线。
 
 ## 单项交付流程
 
@@ -124,5 +130,5 @@ key 的读取方式保持兼容。中间件链从 42 降到 34 allocs/op、3055 
 
 ## 当前建议顺序
 
-P0-1 至 P0-5、P1-1 和 P1-2 已完成。下一项进入 P1-3 并发 benchmark 和 pprof 复核，
-用并发数据和 CPU、内存 profile 检查前面优化是否引入锁竞争或只改善了串行 benchmark。
+P0-1 至 P0-5、P1-1、P1-2 和 P1-3 已完成。下一项根据 profile 优先评估 `Context.Set` 和
+`Request.WithContext` 的请求期开销，同时保持 RequestID、TraceContext 的兼容键和安全随机性。

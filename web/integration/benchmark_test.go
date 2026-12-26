@@ -109,6 +109,70 @@ func BenchmarkGinComparableMiddlewareChain(b *testing.B) {
 	}
 }
 
+func BenchmarkLgoParallelRouteJSON(b *testing.B) {
+	engine := comparableLgoEngine(false)
+	request := httptest.NewRequest(http.MethodGet, "/health/42", nil)
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		writer := newBenchmarkResponseWriter()
+		for pb.Next() {
+			writer.reset()
+			engine.ServeHTTP(writer, request)
+			if writer.status != http.StatusOK {
+				b.Fatalf("status = %d", writer.status)
+			}
+		}
+	})
+}
+
+func BenchmarkGinParallelRouteJSON(b *testing.B) {
+	engine := comparableGinEngine(false)
+	request := httptest.NewRequest(http.MethodGet, "/health/42", nil)
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		writer := newBenchmarkResponseWriter()
+		for pb.Next() {
+			writer.reset()
+			engine.ServeHTTP(writer, request)
+			if writer.status != http.StatusOK {
+				b.Fatalf("status = %d", writer.status)
+			}
+		}
+	})
+}
+
+func BenchmarkLgoParallelMiddlewareChain(b *testing.B) {
+	engine := comparableLgoEngine(true)
+	request := httptest.NewRequest(http.MethodGet, "/health/42", nil)
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		writer := newBenchmarkResponseWriter()
+		for pb.Next() {
+			writer.reset()
+			engine.ServeHTTP(writer, request)
+			if writer.status != http.StatusOK {
+				b.Fatalf("status = %d", writer.status)
+			}
+		}
+	})
+}
+
+func BenchmarkGinParallelMiddlewareChain(b *testing.B) {
+	engine := comparableGinEngine(true)
+	request := httptest.NewRequest(http.MethodGet, "/health/42", nil)
+	b.ReportAllocs()
+	b.RunParallel(func(pb *testing.PB) {
+		writer := newBenchmarkResponseWriter()
+		for pb.Next() {
+			writer.reset()
+			engine.ServeHTTP(writer, request)
+			if writer.status != http.StatusOK {
+				b.Fatalf("status = %d", writer.status)
+			}
+		}
+	})
+}
+
 func BenchmarkLgoRouteOnlyWriteString(b *testing.B) {
 	engine := web.New()
 	if err := engine.GET("/health", func(c *web.Context) {
