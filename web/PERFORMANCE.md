@@ -132,6 +132,20 @@ go test ./web/integration -run '^$' \
 完整路由 JSON 的耗时受本机调度影响，当前五轮中位数为 1064 ns/op，Gin 为 981 ns/op。
 分配次数已与 Gin 持平，路由专用场景的剩余差距主要来自树遍历和 Context/ResponseWriter 热路径。
 
+## P0-7 静态路由完整路径快速命中
+
+静态路由注册时写入方法树的完整路径索引。请求命中该索引时直接返回路由值，避免路径
+分段和树遍历。参数路由、通配符路由和方法不匹配继续使用原有树匹配逻辑。
+
+| 场景 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| 静态路由耗时 | 149.6 ns/op | 110.5 ns/op | 减少约 26.1% |
+| 静态路由内存 | 0 B/op | 0 B/op | 不变 |
+| 静态路由分配 | 0 allocs/op | 0 allocs/op | 不变 |
+
+当前静态路由仍比 Gin 的约 24 ns/op 高，剩余成本主要在 Engine 的 Context、ResponseWriter
+和处理器链准备流程。参数路由保持原树匹配，未改变参数顺序和通配符语义。
+
 ## P1-1 请求上下文注入优化
 
 RequestID 和 TraceContext 原先分别创建多层 `context.WithValue`，同时写入 typed key 和

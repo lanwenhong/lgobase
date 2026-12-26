@@ -83,6 +83,15 @@ Header。为保持响应正确性和并发安全，已恢复 `Header.Set`，当�
 0 alloc/op，多参数路由从 2 降到 1 alloc/op。完整路由 JSON 从 18 降到 17 allocs/op、
 1499 降到 1451 B/op。路由行为、参数顺序、竞态测试和 `go vet` 均通过。
 
+### P0-7 静态路由完整路径快速命中（已完成）
+
+静态路由不需要路径分段和树遍历，可以在每个方法树中保存完整路径索引。命中静态索引时
+直接返回处理器值，参数路由和通配符路由继续走原有匹配逻辑。
+
+本次为静态路由增加完整路径 map，并在注册快照复制时同步复制。静态路由专用 benchmark
+从约 150 ns/op 降到约 110 ns/op，保持 0 allocs/op。路由快照、方法不匹配、404 和参数
+路由测试均通过。
+
 ### P1-1 请求上下文注入优化
 
 现状是 Request ID 和 TraceContext 各自创建 `context.WithValue`，同时写入 Context 值和
@@ -167,5 +176,5 @@ RequestID 和 TraceContext 每次都会写入四个固定键，继续走通用 m
 
 ## 当前建议顺序
 
-P0-1 至 P0-4、P0-6、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项继续评估 Timeout 等中间件中的
+P0-1 至 P0-4、P0-6、P0-7、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项继续评估 Timeout 等中间件中的
 `Request.WithContext` 请求期开销，只有在不改变标准 `c.Request.Context()` 语义时才进行合并。

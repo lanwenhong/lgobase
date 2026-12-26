@@ -41,7 +41,8 @@ type Route struct {
 }
 
 type methodTree struct {
-	root *node
+	root  *node
+	exact map[string]any
 }
 
 type node struct {
@@ -76,7 +77,7 @@ func (t *Table) Add(method, path string, value any) (*Table, error) {
 	next := cloneTable(t)
 	tree := next.methods[method]
 	if tree == nil {
-		tree = &methodTree{root: &node{}}
+		tree = &methodTree{root: &node{}, exact: make(map[string]any)}
 		next.methods[method] = tree
 	}
 	current := tree.root
@@ -120,6 +121,19 @@ func (t *Table) Add(method, path string, value any) (*Table, error) {
 	}
 	current.value = value
 	current.set = true
+	allStatic := true
+	for _, part := range parts {
+		if part.kind != segmentStatic {
+			allStatic = false
+			break
+		}
+	}
+	if allStatic {
+		if tree.exact == nil {
+			tree.exact = make(map[string]any)
+		}
+		tree.exact[path] = value
+	}
 	next.routes = append(next.routes, Route{Method: method, Path: path})
 	return next, nil
 }
@@ -150,11 +164,18 @@ func (t *Table) MatchWithParams(method, path string, params Params) (value any, 
 		return nil, nil, nil, false
 	}
 	var requestParts [8]string
+	method, err := normalizeMethod(method)
+	if err == nil {
+		if tree := t.methods[method]; tree != nil {
+			if value, found := tree.exact[path]; found {
+				return value, nil, nil, true
+			}
+		}
+	}
 	parts, err := parseRequestPath(path, requestParts[:0])
 	if err != nil {
 		return nil, nil, nil, false
 	}
-	method, err = normalizeMethod(method)
 	if err == nil {
 		if tree := t.methods[method]; tree != nil {
 			if value, matchedParams, found := tree.root.match(parts, 0, params[:0]); found {
@@ -221,7 +242,14 @@ func cloneTable(source *Table) *Table {
 	result := New()
 	result.routes = append(result.routes, source.routes...)
 	for method, tree := range source.methods {
-		result.methods[method] = &methodTree{root: cloneNode(tree.root)}
+		cloned := &methodTree{root: cloneNode(tree.root)}
+		if len(tree.exact) > 0 {
+			cloned.exact = make(map[string]any, len(tree.exact))
+			for path, value := range tree.exact {
+				cloned.exact[path] = value
+			}
+		}
+		result.methods[method] = cloned
 	}
 	return result
 }
