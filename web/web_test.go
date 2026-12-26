@@ -136,11 +136,15 @@ func TestJSONContentTypeIsRequestLocal(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	engine.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/mutate", nil))
+	mutated := httptest.NewRecorder()
+	engine.ServeHTTP(mutated, httptest.NewRequest(http.MethodGet, "/mutate", nil))
 	recorder := httptest.NewRecorder()
 	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/normal", nil))
 	if got := recorder.Header().Get("Content-Type"); got != "application/json; charset=utf-8" {
 		t.Fatalf("content type leaked between requests = %q", got)
+	}
+	if got := mutated.Header().Get("Content-Type"); got != "text/plain; charset=utf-8" {
+		t.Fatalf("previous response content type changed = %q", got)
 	}
 }
 

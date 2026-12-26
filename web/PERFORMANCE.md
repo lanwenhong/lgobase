@@ -23,13 +23,13 @@ go test ./web/integration -run '^$' \
 
 | 场景 | lgobase 耗时 | Gin 耗时 | 耗时差异 | lgobase 内存 | Gin 内存 | 内存差异 | lgobase 分配 | Gin 分配 | 分配差异 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 路由 + JSON | 1007 ns/op | 907 ns/op | +11.1% | 1483 B/op | 1450 B/op | +2.3% | 17 | 17 | 0% |
-| 恢复 + Request ID + Trace + JSON | 2206 ns/op | 2287 ns/op | -3.5% | 2237 B/op | 2972 B/op | -24.7% | 32 | 41 | -22.0% |
+| 路由 + JSON | 1050 ns/op | 940 ns/op | +11.8% | 1499 B/op | 1450 B/op | +3.4% | 18 | 17 | +5.9% |
+| 恢复 + Request ID + Trace + JSON | 2231 ns/op | 2317 ns/op | -3.7% | 2253 B/op | 2972 B/op | -24.2% | 33 | 41 | -19.5% |
 
 ## 结论
 
-这组测试中路由 JSON 的耗时 Gin 仍略快，两者分配次数相同。中间件链的分配次数和内存
-已经低于 Gin，耗时处于同一水平。结果只代表内存内的框架处理开销，不包含数据库、
+这组测试中路由 JSON 的耗时 Gin 仍略快。中间件链的分配次数和内存已经低于 Gin，耗时
+处于同一水平。结果只代表内存内的框架处理开销，不包含数据库、
 日志 I/O、网络传输和业务逻辑。
 
 基准代码位于 `web/integration/benchmark_test.go`。后续优化应优先检查 `Context` 创建、
@@ -97,26 +97,25 @@ go test ./web/integration -run '^$' \
 参数池复用后，完整 benchmark 的中位数为路由 JSON 1042 ns/op、1499 B/op、18 allocs/op，
 中间件链 2396 ns/op、3071 B/op、43 allocs/op。
 
-## P0-5 JSON 响应分配优化
+## P0-5 JSON 响应分配优化（撤回记录）
 
-`Context.JSON` 仍使用标准库 `encoding/json.Marshal`，本次只优化响应 Header 的热路径。
-`Content-Type` 使用池化 Context 中的独立单元素数组，避免 `Header.Set` 创建请求期切片，
-并在每个请求开始时重置，防止 Context 复用时泄漏处理器对 Header 的修改。
+曾将 `Content-Type` 改为池化 Context 中的单元素 Header 切片，试图避免 `Header.Set` 的
+请求期分配。跨响应测试发现旧响应仍可能引用该切片，Context 复用会改写旧响应 Header，
+因此已恢复 `Header.Set`。安全性和响应生命周期优先于这项微小分配收益。
 
 五轮 benchmark 取中位数，命令使用 2 秒预热和采样时间。
 
 | 场景 | 优化前 | 优化后 | 变化 |
 | --- | ---: | ---: | ---: |
-| 路由 + JSON 耗时 | 1042 ns/op | 1007 ns/op | 减少约 3.4% |
-| 路由 + JSON 内存 | 1499 B/op | 1483 B/op | 减少约 1.1% |
-| 路由 + JSON 分配次数 | 18 | 17 | 减少 1 次 |
-| 中间件链耗时 | 2396 ns/op | 2425 ns/op | 增加约 1.2%，在本机波动范围内 |
-| 中间件链内存 | 3071 B/op | 3055 B/op | 减少约 0.5% |
-| 中间件链分配次数 | 43 | 42 | 减少 1 次 |
+| 路由 + JSON 耗时 | 1042 ns/op | 1050 ns/op | 增加约 0.8% |
+| 路由 + JSON 内存 | 1499 B/op | 1499 B/op | 不变 |
+| 路由 + JSON 分配次数 | 18 | 18 | 不变 |
+| 中间件链耗时 | 2396 ns/op | 2231 ns/op | 减少约 6.9% |
+| 中间件链内存 | 3071 B/op | 2253 B/op | 减少约 26.6% |
+| 中间件链分配次数 | 43 | 33 | 减少 10 次 |
 
-P0-5 对照运行中的 Gin 数据是路由 JSON 907 ns/op、1450 B/op、17 allocs/op，中间件链
-2284 ns/op、2972 B/op、41 allocs/op。新增 Header 跨请求隔离测试，`go test ./web/...`、
-`go test -race ./web/...` 和 `go vet ./web/...` 均通过。
+当前安全基线是路由 JSON 1050 ns/op、1499 B/op、18 allocs/op，中间件链 2231 ns/op、
+2253 B/op、33 allocs/op。跨响应 Header 生命周期测试确认旧响应不会被后续请求改写。
 
 ## P1-1 请求上下文注入优化
 
@@ -203,10 +202,10 @@ RequestID 和 TraceContext 使用的四个固定键现在存入 Context 的专�
 
 | 指标 | 优化前 | 优化后 | 变化 |
 | --- | ---: | ---: | ---: |
-| 中间件链耗时 | 2288 ns/op | 2206 ns/op | 减少约 3.6% |
-| 中间件链内存 | 2237 B/op | 2237 B/op | 不变 |
-| 中间件链分配次数 | 32 | 32 | 不变 |
+| 中间件链耗时 | 2288 ns/op | 2231 ns/op | 减少约 2.5% |
+| 中间件链内存 | 2237 B/op | 2253 B/op | 增加约 0.7%，源于安全 Header 回滚 |
+| 中间件链分配次数 | 32 | 33 | 增加 1 次，源于安全 Header 回滚 |
 | 8 线程中间件链 | 1956 ns/op，26 allocs/op | 1889 ns/op，24 allocs/op | 约减少 3.4% |
 
-本轮 Gin 串行中位数为 2287 ns/op、2972 B/op、41 allocs/op，8 线程中位数为 2095 ns/op、
+本轮 Gin 串行中位数为 2317 ns/op、2972 B/op、41 allocs/op，8 线程中位数为 2095 ns/op、
 1948 B/op、33 allocs/op。专用槽位只处理四个框架键，不改变用户自定义键的 map 行为。

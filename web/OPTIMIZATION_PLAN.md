@@ -7,8 +7,8 @@
 
 | 场景 | lgobase 耗时 | Gin 耗时 | lgobase 内存 | Gin 内存 | lgobase 分配 | Gin 分配 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 路由 + JSON | 1007 ns/op | 907 ns/op | 1483 B/op | 1450 B/op | 17 | 17 |
-| 恢复 + Request ID + Trace + JSON | 2206 ns/op | 2287 ns/op | 2237 B/op | 2972 B/op | 32 | 41 |
+| 路由 + JSON | 1050 ns/op | 940 ns/op | 1499 B/op | 1450 B/op | 18 | 17 |
+| 恢复 + Request ID + Trace + JSON | 2231 ns/op | 2317 ns/op | 2253 B/op | 2972 B/op | 33 | 41 |
 
 基线来自 Apple M2、Go 1.27.5、Gin 1.11.0，每项运行 2 秒并重复 5 次，表格取中位数。
 
@@ -60,7 +60,7 @@
 2 降到 1 alloc/op、80 降到 48 B/op。多参数路径从 10 降到 2 allocs/op、1457 降到
 304 B/op，耗时从约 566 降到 261 ns/op。`Params()` 仍然返回独立副本。
 
-### P0-5 JSON 响应分配优化（已完成）
+### P0-5 JSON 响应分配优化（尝试后撤回）
 
 现状是 `Context.JSON` 先 `json.Marshal` 再写入响应。需要用独立 benchmark 区分 JSON 编码、
 响应包装和路由匹配的成本，再决定是否引入受控缓冲池或保持标准库编码路径。
@@ -69,11 +69,10 @@
 
 验收目标是 JSON 场景减少内存分配，同时不改变字段、转义和错误语义。
 
-本次沿用标准库 `encoding/json`，将 JSON 响应的 `Content-Type` 从 `Header.Set` 改为池化
-Context 中的请求独立 Header 值，避免每次响应为 Header 值创建切片。请求开始时重置该值，
-确保 Context 复用和处理器修改 Header 都不会影响后续请求。路由 JSON 从 18 降到 17
-allocs/op、1499 降到 1483 B/op，中间件链从 43 降到 42 allocs/op、3071 降到 3055 B/op。
-增加了跨请求 Header 隔离测试，完整测试、竞态测试和 `go vet` 均通过。
+曾尝试使用池化 Context 中的 Header 切片，基准显示可以减少 1 次分配和 16 B/op。跨响应
+生命周期测试发现，响应记录器可能继续引用该切片，后续请求复用 Context 时会改写旧响应的
+Header。为保持响应正确性和并发安全，已恢复 `Header.Set`，当前基线保留为 18 allocs/op
+和 1499 B/op。
 
 ### P1-1 请求上下文注入优化
 
@@ -143,9 +142,9 @@ RequestID 和 TraceContext 每次都会写入四个固定键，继续走通用 m
 开销。为这些键增加池化 Context 内的专用槽位，其他业务键仍然使用通用 map，保持 `Set/Get`
 的通用行为。
 
-本次将 `request_id`、`trace_id`、`client_service` 和 `trace_depth` 映射到四个槽位。中间件
-链分配和内存保持 32 allocs/op、2237 B/op，五轮中位数耗时从 2288 降到 2206 ns/op。
-8 线程并发中位数约 1889 ns/op、24 allocs/op，竞态测试和 `go vet` 均通过。
+本次将 `request_id`、`trace_id`、`client_service` 和 `trace_depth` 映射到四个槽位。恢复
+安全 Header 写入后，最终中间件链为 33 allocs/op、2253 B/op，五轮中位数耗时为
+2231 ns/op。8 线程并发中位数约 1889 ns/op、24 allocs/op，竞态测试和 `go vet` 均通过。
 
 ## 单项交付流程
 
@@ -159,5 +158,5 @@ RequestID 和 TraceContext 每次都会写入四个固定键，继续走通用 m
 
 ## 当前建议顺序
 
-P0-1 至 P0-5、P1-1 至 P1-6 已完成。下一项继续评估 Timeout 等中间件中的
+P0-1 至 P0-4、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项继续评估 Timeout 等中间件中的
 `Request.WithContext` 请求期开销，只有在不改变标准 `c.Request.Context()` 语义时才进行合并。

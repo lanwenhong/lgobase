@@ -57,7 +57,6 @@ type Context struct {
 	response        *responseWriter
 	multipartForm   *multipart.Form
 	cleanups        []func()
-	jsonContentType [1]string
 }
 
 var (
@@ -84,7 +83,6 @@ func newContext(writer http.ResponseWriter, request *http.Request, handlers []Ha
 	if context == nil {
 		context = new(Context)
 	}
-	context.jsonContentType[0] = "application/json; charset=utf-8"
 	context.Request = request
 	context.Writer = wrapped
 	context.handlers = handlers
@@ -469,7 +467,7 @@ func (c *Context) JSON(status int, value any) error {
 	if err != nil {
 		return err
 	}
-	c.Header()["Content-Type"] = c.jsonContentType[:]
+	c.Header().Set("Content-Type", "application/json; charset=utf-8")
 	c.Status(status)
 	if status == http.StatusNoContent || status == http.StatusNotModified || (c.Request != nil && c.Request.Method == http.MethodHead) {
 		return nil
