@@ -25,11 +25,12 @@ func RequestID() web.HandlerFunc {
 		if !validRequestID(requestID) {
 			requestID = uuid.NewString()
 		}
-		requestContext := context.WithValue(c.Request.Context(), requestIDKey{}, requestID)
-		// The string key keeps compatibility with the existing logger and RPC
-		// packages, which already read request_id from context values.
-		requestContext = context.WithValue(requestContext, "request_id", requestID)
-		c.Request = c.Request.WithContext(requestContext)
+		metadata, requestContext, created := requestMetadata(c.Request.Context())
+		metadata.requestID = requestID
+		metadata.hasRequestID = true
+		if created {
+			c.Request = c.Request.WithContext(requestContext)
+		}
 		c.Set("request_id", requestID)
 		c.Header().Set(RequestIDHeader, requestID)
 		c.Next()

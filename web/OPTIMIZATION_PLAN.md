@@ -8,9 +8,9 @@
 | 场景 | lgobase 耗时 | Gin 耗时 | lgobase 内存 | Gin 内存 | lgobase 分配 | Gin 分配 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 路由 + JSON | 1007 ns/op | 907 ns/op | 1483 B/op | 1450 B/op | 17 | 17 |
-| 恢复 + Request ID + Trace + JSON | 2425 ns/op | 2284 ns/op | 3055 B/op | 2972 B/op | 42 | 41 |
+| 恢复 + Request ID + Trace + JSON | 2331 ns/op | 2300 ns/op | 2574 B/op | 2972 B/op | 34 | 41 |
 
-基线来自 Apple M2、Go 1.27.5、Gin 1.11.0，每项运行 1 秒并重复 5 次，表格取中位数。
+基线来自 Apple M2、Go 1.27.5、Gin 1.11.0，每项运行 2 秒并重复 5 次，表格取中位数。
 
 ## 优先级清单
 
@@ -84,6 +84,11 @@ allocs/op、1499 降到 1483 B/op，中间件链从 43 降到 42 allocs/op、307
 
 验收目标是中间件场景至少减少 2 次分配，日志和 ORM trace 字段完整。
 
+本次新增请求元数据 Context，同时保存 Request ID、Trace ID、client service 和 trace depth，
+并在 RequestID 与 TraceContext 按任意顺序执行时复用同一个包装器。typed key 和历史字符串
+key 的读取方式保持兼容。中间件链从 42 降到 34 allocs/op、3055 降到 2574 B/op，五轮
+中位数耗时为 2331 ns/op。正向和反向中间件顺序、竞态测试、完整 Web 测试及 `go vet` 均通过。
+
 ### P1-2 响应写入器能力快照
 
 现状是 `responseWriter` 每次写入都检查底层接口能力。可以在创建时缓存 `Flusher`、`Hijacker`、
@@ -114,5 +119,5 @@ allocs/op、1499 降到 1483 B/op，中间件链从 43 降到 42 allocs/op、307
 
 ## 当前建议顺序
 
-P0-1 至 P0-5 已完成。下一项进入 P1-1 请求上下文注入优化，先用 profile 确认
-`context.WithValue` 是否是主要成本，再决定是否调整内部表示。
+P0-1 至 P0-5 和 P1-1 已完成。下一项进入 P1-2 响应写入器能力快照，先覆盖标准响应、
+流式响应、文件发送和 Hijack，再评估缓存底层接口能力是否能减少常规响应中的类型断言。

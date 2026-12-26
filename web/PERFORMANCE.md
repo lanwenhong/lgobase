@@ -10,7 +10,7 @@
 - Darwin arm64
 - Apple M2
 - Gin 1.11.0
-- 每个 benchmark 运行 1 秒，重复 5 次
+- 每个 benchmark 运行 2 秒，重复 5 次
 
 ```bash
 GOCACHE=/tmp/lgobase-bench-cache \
@@ -24,12 +24,12 @@ go test ./web/integration -run '^$' \
 | 场景 | lgobase 耗时 | Gin 耗时 | 耗时差异 | lgobase 内存 | Gin 内存 | 内存差异 | lgobase 分配 | Gin 分配 | 分配差异 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 路由 + JSON | 1007 ns/op | 907 ns/op | +11.1% | 1483 B/op | 1450 B/op | +2.3% | 17 | 17 | 0% |
-| 恢复 + Request ID + Trace + JSON | 2425 ns/op | 2284 ns/op | +6.2% | 3055 B/op | 2972 B/op | +2.8% | 42 | 41 | +2.4% |
+| 恢复 + Request ID + Trace + JSON | 2331 ns/op | 2300 ns/op | +1.3% | 2574 B/op | 2972 B/op | -13.4% | 34 | 41 | -17.1% |
 
 ## 结论
 
-这组测试中 Gin 仍然更快，尤其是纯路由 JSON 场景。两者在路由 JSON 中的分配次数已经相同，
-lgobase 的内存分配仍略高。结果只代表内存内的框架处理开销，不包含数据库、
+这组测试中路由 JSON 的耗时 Gin 仍略快，两者分配次数相同。中间件链的分配次数和内存
+已经低于 Gin，耗时处于同一水平。结果只代表内存内的框架处理开销，不包含数据库、
 日志 I/O、网络传输和业务逻辑。
 
 基准代码位于 `web/integration/benchmark_test.go`。后续优化应优先检查 `Context` 创建、
@@ -114,6 +114,22 @@ lgobase 的内存分配仍略高。结果只代表内存内的框架处理开销
 | 中间件链内存 | 3071 B/op | 3055 B/op | 减少约 0.5% |
 | 中间件链分配次数 | 43 | 42 | 减少 1 次 |
 
-对应的最终 Gin 对比基线是路由 JSON 907 ns/op、1450 B/op、17 allocs/op，中间件链
+P0-5 对照运行中的 Gin 数据是路由 JSON 907 ns/op、1450 B/op、17 allocs/op，中间件链
 2284 ns/op、2972 B/op、41 allocs/op。新增 Header 跨请求隔离测试，`go test ./web/...`、
 `go test -race ./web/...` 和 `go vet ./web/...` 均通过。
+
+## P1-1 请求上下文注入优化
+
+RequestID 和 TraceContext 原先分别创建多层 `context.WithValue`，同时写入 typed key 和
+历史字符串 key。现在由同一个请求元数据 Context 实现这些 key 的读取，两个中间件按任意
+顺序执行时复用一个包装器，未设置的 key 仍委托给父 Context。
+
+| 指标 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| 中间件链耗时 | 2425 ns/op | 2331 ns/op | 减少约 3.9% |
+| 中间件链内存 | 3055 B/op | 2574 B/op | 减少约 15.7% |
+| 中间件链分配次数 | 42 | 34 | 减少 8 次 |
+
+本轮最终 Gin 中位数为 2300 ns/op、2972 B/op、41 allocs/op。lgobase 的中间件链耗时
+接近 Gin，内存少约 13.4%，分配少 7 次。新增了 TraceContext 先于 RequestID 注册的
+兼容性测试，`go test -race ./web/...` 和 `go vet ./web/...` 均通过。

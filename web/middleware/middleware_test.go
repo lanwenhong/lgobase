@@ -144,6 +144,33 @@ func TestTraceContextPropagatesSafeValues(t *testing.T) {
 	}
 }
 
+func TestRequestIDAndTraceContextComposeInEitherOrder(t *testing.T) {
+	engine := web.New()
+	engine.Use(middleware.TraceContext(), middleware.RequestID())
+	if err := engine.GET("/metadata", func(c *web.Context) {
+		if middleware.GetRequestID(c.RequestContext()) == "" {
+			t.Fatal("request id was not propagated")
+		}
+		if middleware.GetTraceID(c.RequestContext()) == "" {
+			t.Fatal("trace id was not propagated")
+		}
+		if c.RequestContext().Value("request_id") == nil || c.RequestContext().Value("trace_id") == nil {
+			t.Fatal("legacy metadata keys were not propagated")
+		}
+		if err := c.NoContent(http.StatusNoContent); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metadata", nil))
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("status = %d", recorder.Code)
+	}
+}
+
 func TestWithORMInjectsExplicitRequestDependencies(t *testing.T) {
 	db := &orm.DB{}
 	router := &orm.Router{}
