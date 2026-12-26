@@ -164,23 +164,28 @@ func (t *Table) MatchWithParams(method, path string, params Params) (value any, 
 		return nil, nil, nil, false
 	}
 	var requestParts [8]string
-	method, err := normalizeMethod(method)
-	if err == nil {
-		if tree := t.methods[method]; tree != nil {
-			if value, found := tree.exact[path]; found {
-				return value, nil, nil, true
-			}
+	tree := t.methods[method]
+	if tree == nil {
+		var err error
+		method, err = normalizeMethod(method)
+		if err != nil {
+			tree = nil
+		} else {
+			tree = t.methods[method]
+		}
+	}
+	if tree != nil {
+		if value, found := tree.exact[path]; found {
+			return value, nil, nil, true
 		}
 	}
 	parts, err := parseRequestPath(path, requestParts[:0])
 	if err != nil {
 		return nil, nil, nil, false
 	}
-	if err == nil {
-		if tree := t.methods[method]; tree != nil {
-			if value, matchedParams, found := tree.root.match(parts, 0, params[:0]); found {
-				return value, matchedParams, nil, true
-			}
+	if tree != nil {
+		if value, matchedParams, found := tree.root.match(parts, 0, params[:0]); found {
+			return value, matchedParams, nil, true
 		}
 	}
 	for registeredMethod, tree := range t.methods {
