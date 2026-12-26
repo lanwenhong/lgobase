@@ -8,7 +8,7 @@
 | 场景 | lgobase 耗时 | Gin 耗时 | lgobase 内存 | Gin 内存 | lgobase 分配 | Gin 分配 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 路由 + JSON | 1007 ns/op | 907 ns/op | 1483 B/op | 1450 B/op | 17 | 17 |
-| 恢复 + Request ID + Trace + JSON | 2331 ns/op | 2300 ns/op | 2574 B/op | 2972 B/op | 34 | 41 |
+| 恢复 + Request ID + Trace + JSON | 2288 ns/op | 2315 ns/op | 2237 B/op | 2972 B/op | 32 | 41 |
 
 基线来自 Apple M2、Go 1.27.5、Gin 1.11.0，每项运行 2 秒并重复 5 次，表格取中位数。
 
@@ -118,6 +118,15 @@ allocs/op。CPU profile 的主要成本是 RequestID 和 TraceContext 使用 UUI
 随机数读取，内存 profile 的主要分配来自 `Context.Set`、`Request.WithContext` 和 JSON
 编码，没有发现锁竞争热点。该结果为后续优化提供了 profile 基线。
 
+### P1-4 池化 Context 的 values map 复用（已完成）
+
+现状是请求结束时直接丢弃 `Context.values`，下一次请求第一次调用 `Set` 需要重新创建 map。
+可以清空小型 map 并留在 Context 池中，同时丢弃超过阈值的 map，避免大对象长期保留。
+
+本次对不超过 16 个键的 map 使用 `clear` 复用，较大的 map 仍然释放。中间件链从 34 降到
+32 allocs/op、2574 降到 2237 B/op，五轮中位数耗时从 2331 降到 2288 ns/op。状态隔离、
+竞态测试和 `go vet` 均通过。
+
 ## 单项交付流程
 
 1. 运行基线 benchmark 并保存原始输出。
@@ -130,5 +139,5 @@ allocs/op。CPU profile 的主要成本是 RequestID 和 TraceContext 使用 UUI
 
 ## 当前建议顺序
 
-P0-1 至 P0-5、P1-1、P1-2 和 P1-3 已完成。下一项根据 profile 优先评估 `Context.Set` 和
-`Request.WithContext` 的请求期开销，同时保持 RequestID、TraceContext 的兼容键和安全随机性。
+P0-1 至 P0-5、P1-1 至 P1-4 已完成。下一项根据 profile 评估 `Request.WithContext` 的请求
+期开销，同时保持 RequestID、TraceContext 的兼容键和安全随机性。

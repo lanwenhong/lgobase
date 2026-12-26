@@ -24,7 +24,7 @@ go test ./web/integration -run '^$' \
 | 场景 | lgobase 耗时 | Gin 耗时 | 耗时差异 | lgobase 内存 | Gin 内存 | 内存差异 | lgobase 分配 | Gin 分配 | 分配差异 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 路由 + JSON | 1007 ns/op | 907 ns/op | +11.1% | 1483 B/op | 1450 B/op | +2.3% | 17 | 17 | 0% |
-| 恢复 + Request ID + Trace + JSON | 2331 ns/op | 2300 ns/op | +1.3% | 2574 B/op | 2972 B/op | -13.4% | 34 | 41 | -17.1% |
+| 恢复 + Request ID + Trace + JSON | 2288 ns/op | 2315 ns/op | -1.2% | 2237 B/op | 2972 B/op | -24.7% | 32 | 41 | -22.0% |
 
 ## 结论
 
@@ -167,3 +167,17 @@ CPU profile 的主要热点是 RequestID 和 TraceContext 为每个请求生成 
 读取，这与 Gin 对照使用相同 UUID 逻辑。内存 profile 的主要分配来自 `Context.Set`、
 `Request.WithContext`、请求元数据包装和 JSON 编码。没有发现锁竞争热点，后续优化应先
 评估这些请求期分配，同时保持安全随机性和现有上下文兼容性。
+
+## P1-4 池化 Context 的 values map 复用
+
+请求结束时保留小型 `Context.values` map 并调用 `clear`，下一个请求可以直接写入已有 map。
+超过 16 个键的 map 会被丢弃，避免请求写入大量数据后长期占用池内存。
+
+| 指标 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| 中间件链耗时 | 2331 ns/op | 2288 ns/op | 减少约 1.8% |
+| 中间件链内存 | 2574 B/op | 2237 B/op | 减少约 13.1% |
+| 中间件链分配次数 | 34 | 32 | 减少 2 次 |
+
+本轮 Gin 中位数为 2315 ns/op、2972 B/op、41 allocs/op。lgobase 的耗时略低于 Gin，
+内存少约 24.7%，分配少 9 次。状态隔离和大 map 释放路径均通过测试。

@@ -87,7 +87,9 @@ func newContext(writer http.ResponseWriter, request *http.Request, handlers []Ha
 	context.Writer = wrapped
 	context.handlers = handlers
 	context.index = -1
-	context.values = nil
+	if context.values != nil {
+		clear(context.values)
+	}
 	context.params = nil
 	context.renderer = nil
 	context.binding = binding.Config{}
@@ -128,7 +130,11 @@ func (c *Context) release() {
 	c.Request = nil
 	c.Writer = nil
 	c.handlers = nil
-	c.values = nil
+	if len(c.values) <= 16 {
+		clear(c.values)
+	} else {
+		c.values = nil
+	}
 	c.params = nil
 	c.renderer = nil
 	c.binding = binding.Config{}
