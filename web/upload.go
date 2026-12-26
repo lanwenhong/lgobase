@@ -34,7 +34,7 @@ func (c *Context) MultipartForm() (*multipart.Form, error) {
 	if err != nil || contentType != "multipart/form-data" {
 		return nil, ErrNotMultipart
 	}
-	maxBodyBytes := c.binding.MaxBodyBytes
+	maxBodyBytes := c.ensureBindingConfig().MaxBodyBytes
 	if maxBodyBytes <= 0 {
 		maxBodyBytes = binding.DefaultMaxBodyBytes
 	}

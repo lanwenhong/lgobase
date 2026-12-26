@@ -203,5 +203,23 @@ RequestID 和 TraceContext 每次都会写入四个固定键，继续走通用 m
 
 ## 当前建议顺序
 
-P0-1 至 P0-4、P0-6 至 P0-10、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项继续评估 Timeout 等中间件中的
+P0-1 至 P0-4、P0-6 至 P0-12、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项继续评估 Timeout 等中间件中的
 `Request.WithContext` 请求期开销，只有在不改变标准 `c.Request.Context()` 语义时才进行合并。
+### P0-11 静态请求 Context 热路径收敛（已完成）
+
+静态处理器通常不会使用模板、绑定或 multipart。Context 现在只在这些 API 首次调用时读取
+Engine 配置，避免每个静态请求执行两次原子配置读取。responseWriter 嵌入 Context 池对象，
+请求开始时不再获取第二个池对象。静态分支显式回收 Context，避免 defer 开销。可选的响应
+Writer 能力在首次使用时加载，保持 `WriteString`、`ReadFrom`、`Flush`、`Hijack` 和 `Push`
+行为。
+
+静态 route-only 约 39 ns/op，保持 0 B/op 和 0 allocs/op。HTML、Bind、ShouldBindJSON、
+multipart 上传及响应 Writer 能力测试均通过。
+
+### P0-12 标准 HTTP 方法直接索引（已完成）
+
+标准 HTTP 方法树指针现在保存在固定数组中。静态命中时先读取数组，再查完整路径索引。非
+标准方法仍走 map 和原有规范化逻辑，路由快照复制会同步复制标准方法数组。
+
+当前静态 route-only 约 39 ns/op，单参数约 94 ns/op，多参数约 249 ns/op。三者保持原有
+分配指标，`go test -race ./web/...` 和 `go vet ./web/...` 已通过。

@@ -43,6 +43,7 @@ type Params = router.Params
 type Context struct {
 	Request *http.Request
 	Writer  http.ResponseWriter
+	engine  *Engine
 
 	handlers        []HandlerFunc
 	index           int
@@ -52,59 +53,35 @@ type Context struct {
 	params          Params
 	paramsStorage   Params
 	renderer        render.Renderer
+	rendererLoaded  bool
 	binding         binding.Config
+	bindingLoaded   bool
 	db              *orm.DB
 	router          *orm.Router
 	response        *responseWriter
 	multipartForm   *multipart.Form
 	cleanups        []func()
+	responseMem     responseWriter
 }
 
-var (
-	responseWriterPool sync.Pool
-)
-
-func newContext(pool *sync.Pool, writer http.ResponseWriter, request *http.Request, handlers []HandlerFunc) *Context {
-	wrapped, _ := responseWriterPool.Get().(*responseWriter)
-	if wrapped == nil {
-		wrapped = new(responseWriter)
-	}
-	wrapped.ResponseWriter = writer
-	wrapped.status = 0
-	wrapped.wroteHeader = false
-	wrapped.bytes = 0
-	wrapped.stringWriter, _ = writer.(io.StringWriter)
-	wrapped.readerFrom, _ = writer.(io.ReaderFrom)
-	wrapped.flusher, _ = writer.(http.Flusher)
-	wrapped.hijacker, _ = writer.(http.Hijacker)
-	wrapped.pusher, _ = writer.(http.Pusher)
-
+func newContext(pool *sync.Pool, writer http.ResponseWriter, request *http.Request, handlers []HandlerFunc, engine *Engine) *Context {
 	context, _ := pool.Get().(*Context)
 	if context == nil {
 		context = new(Context)
 	}
+	wrapped := &context.responseMem
+	wrapped.ResponseWriter = writer
+	wrapped.status = 0
+	wrapped.wroteHeader = false
+	wrapped.bytes = 0
+	wrapped.capabilitiesLoaded = false
+
 	context.Request = request
 	context.Writer = wrapped
+	context.engine = engine
 	context.handlers = handlers
 	context.index = -1
-	if context.values != nil {
-		clear(context.values)
-	}
-	context.specialValues = [4]any{}
-	context.specialValueSet = 0
-	context.params = nil
-	if cap(context.paramsStorage) < 8 {
-		context.paramsStorage = make(Params, 0, 8)
-	} else {
-		context.paramsStorage = context.paramsStorage[:0]
-	}
-	context.renderer = nil
-	context.binding = binding.Config{}
-	context.db = nil
-	context.router = nil
 	context.response = wrapped
-	context.multipartForm = nil
-	context.cleanups = nil
 	return context
 }
 
@@ -132,22 +109,28 @@ func (c *Context) release(pool *sync.Pool) {
 	c.cleanup()
 	if c.response != nil {
 		c.response.reset()
-		responseWriterPool.Put(c.response)
 	}
 	c.Request = nil
 	c.Writer = nil
+	c.engine = nil
 	c.handlers = nil
-	if len(c.values) <= 16 {
-		clear(c.values)
-	} else {
-		c.values = nil
+	if c.values != nil {
+		if len(c.values) <= 16 {
+			clear(c.values)
+		} else {
+			c.values = nil
+		}
 	}
-	c.specialValues = [4]any{}
+	if c.specialValueSet != 0 {
+		c.specialValues = [4]any{}
+	}
 	c.specialValueSet = 0
 	c.params = nil
 	c.paramsStorage = c.paramsStorage[:0]
 	c.renderer = nil
+	c.rendererLoaded = false
 	c.binding = binding.Config{}
+	c.bindingLoaded = false
 	c.db = nil
 	c.router = nil
 	c.response = nil
@@ -282,19 +265,48 @@ func (c *Context) setParams(params Params) {
 func (c *Context) setTemplates(templates *render.TemplateSet) {
 	if c != nil {
 		c.renderer = templates
+		c.rendererLoaded = true
 	}
 }
 
 func (c *Context) setRenderer(renderer render.Renderer) {
 	if c != nil {
 		c.renderer = renderer
+		c.rendererLoaded = true
 	}
 }
 
 func (c *Context) setBindingConfig(config binding.Config) {
 	if c != nil {
 		c.binding = config
+		c.bindingLoaded = true
 	}
+}
+
+func (c *Context) ensureRenderer() render.Renderer {
+	if c == nil {
+		return nil
+	}
+	if !c.rendererLoaded {
+		if c.engine != nil {
+			c.renderer = c.engine.templateSnapshot()
+		}
+		c.rendererLoaded = true
+	}
+	return c.renderer
+}
+
+func (c *Context) ensureBindingConfig() binding.Config {
+	if c == nil {
+		return binding.Config{}
+	}
+	if !c.bindingLoaded {
+		if c.engine != nil {
+			c.binding = c.engine.bindingConfig()
+		}
+		c.bindingLoaded = true
+	}
+	return c.binding
 }
 
 // Bind decodes the request according to its Content-Type and validates the
@@ -307,7 +319,7 @@ func (c *Context) Bind(destination any) error {
 	for _, param := range c.params {
 		pathValues[param.Key] = param.Value
 	}
-	return binding.Bind(c.Request, pathValues, destination, c.binding)
+	return binding.Bind(c.Request, pathValues, destination, c.ensureBindingConfig())
 }
 
 // ShouldBind is an alias for Bind, following common HTTP framework usage.
@@ -320,7 +332,7 @@ func (c *Context) ShouldBindJSON(destination any) error {
 	if c == nil || c.Request == nil {
 		return ErrNilContext
 	}
-	return binding.BindJSON(c.Request, destination, c.binding)
+	return binding.BindJSON(c.Request, destination, c.ensureBindingConfig())
 }
 
 // SetDB injects an ORM database for the current request. It also places the
@@ -509,10 +521,11 @@ func (c *Context) HTML(status int, name string, value any) error {
 	if c.Written() {
 		return ErrResponseCommitted
 	}
-	if c.renderer == nil {
+	renderer := c.ensureRenderer()
+	if renderer == nil {
 		return ErrTemplatesNotConfigured
 	}
-	body, err := c.renderer.Execute(name, value)
+	body, err := renderer.Execute(name, value)
 	if err != nil {
 		return err
 	}
@@ -569,14 +582,15 @@ func (c *Context) Error(status int, code, message string) error {
 
 type responseWriter struct {
 	http.ResponseWriter
-	status       int
-	wroteHeader  bool
-	bytes        int
-	stringWriter io.StringWriter
-	readerFrom   io.ReaderFrom
-	flusher      http.Flusher
-	hijacker     http.Hijacker
-	pusher       http.Pusher
+	status             int
+	wroteHeader        bool
+	bytes              int
+	stringWriter       io.StringWriter
+	readerFrom         io.ReaderFrom
+	flusher            http.Flusher
+	hijacker           http.Hijacker
+	pusher             http.Pusher
+	capabilitiesLoaded bool
 }
 
 func (w *responseWriter) reset() {
@@ -589,6 +603,19 @@ func (w *responseWriter) reset() {
 	w.flusher = nil
 	w.hijacker = nil
 	w.pusher = nil
+	w.capabilitiesLoaded = false
+}
+
+func (w *responseWriter) loadCapabilities() {
+	if w.capabilitiesLoaded {
+		return
+	}
+	w.stringWriter, _ = w.ResponseWriter.(io.StringWriter)
+	w.readerFrom, _ = w.ResponseWriter.(io.ReaderFrom)
+	w.flusher, _ = w.ResponseWriter.(http.Flusher)
+	w.hijacker, _ = w.ResponseWriter.(http.Hijacker)
+	w.pusher, _ = w.ResponseWriter.(http.Pusher)
+	w.capabilitiesLoaded = true
 }
 
 func (w *responseWriter) WriteHeader(status int) {
@@ -615,6 +642,9 @@ func (w *responseWriter) WriteString(body string) (int, error) {
 	if !w.wroteHeader {
 		w.WriteHeader(http.StatusOK)
 	}
+	if w.stringWriter == nil {
+		w.loadCapabilities()
+	}
 	if w.stringWriter != nil {
 		n, err := w.stringWriter.WriteString(body)
 		w.bytes += n
@@ -628,6 +658,9 @@ func (w *responseWriter) WriteString(body string) (int, error) {
 func (w *responseWriter) ReadFrom(reader io.Reader) (int64, error) {
 	if !w.wroteHeader {
 		w.WriteHeader(http.StatusOK)
+	}
+	if w.readerFrom == nil {
+		w.loadCapabilities()
 	}
 	if w.readerFrom != nil {
 		n, err := w.readerFrom.ReadFrom(reader)
@@ -644,6 +677,9 @@ func (w *responseWriter) Flush() {
 	if !w.wroteHeader {
 		w.WriteHeader(http.StatusOK)
 	}
+	if w.flusher == nil {
+		w.loadCapabilities()
+	}
 	if w.flusher != nil {
 		w.flusher.Flush()
 	}
@@ -652,6 +688,9 @@ func (w *responseWriter) Flush() {
 // Hijack forwards connection upgrades to writers that support them.
 func (w *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 	if w.hijacker == nil {
+		w.loadCapabilities()
+	}
+	if w.hijacker == nil {
 		return nil, nil, errors.New("web: hijacking is not supported")
 	}
 	return w.hijacker.Hijack()
@@ -659,6 +698,9 @@ func (w *responseWriter) Hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 // Push forwards HTTP/2 server push when the underlying writer supports it.
 func (w *responseWriter) Push(target string, options *http.PushOptions) error {
+	if w.pusher == nil {
+		w.loadCapabilities()
+	}
 	if w.pusher == nil {
 		return http.ErrNotSupported
 	}

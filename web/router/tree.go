@@ -30,8 +30,9 @@ type Params []Param
 
 // Table is an immutable collection of method-specific route trees.
 type Table struct {
-	methods map[string]*methodTree
-	routes  []Route
+	methods  map[string]*methodTree
+	standard [7]*methodTree
+	routes   []Route
 }
 
 // Route describes one statically registered method and path.
@@ -79,6 +80,9 @@ func (t *Table) Add(method, path string, value any) (*Table, error) {
 	if tree == nil {
 		tree = &methodTree{root: &node{}, exact: make(map[string]any)}
 		next.methods[method] = tree
+		if index, ok := standardMethodIndex(method); ok {
+			next.standard[index] = tree
+		}
 	}
 	current := tree.root
 	seenParams := make(map[string]struct{})
@@ -162,13 +166,22 @@ func (t *Table) MatchStatic(method, path string) (value any, ok bool) {
 	if t == nil {
 		return nil, false
 	}
-	tree := t.methods[method]
+	var tree *methodTree
+	if index, ok := standardMethodIndex(method); ok {
+		tree = t.standard[index]
+	} else {
+		tree = t.methods[method]
+	}
 	if tree == nil {
 		normalized, err := normalizeMethod(method)
 		if err != nil {
 			return nil, false
 		}
-		tree = t.methods[normalized]
+		if index, ok := standardMethodIndex(normalized); ok {
+			tree = t.standard[index]
+		} else {
+			tree = t.methods[normalized]
+		}
 	}
 	if tree == nil {
 		return nil, false
@@ -276,8 +289,32 @@ func cloneTable(source *Table) *Table {
 			}
 		}
 		result.methods[method] = cloned
+		if index, ok := standardMethodIndex(method); ok {
+			result.standard[index] = cloned
+		}
 	}
 	return result
+}
+
+func standardMethodIndex(method string) (int, bool) {
+	switch method {
+	case http.MethodGet:
+		return 0, true
+	case http.MethodPost:
+		return 1, true
+	case http.MethodPut:
+		return 2, true
+	case http.MethodPatch:
+		return 3, true
+	case http.MethodDelete:
+		return 4, true
+	case http.MethodHead:
+		return 5, true
+	case http.MethodOptions:
+		return 6, true
+	default:
+		return 0, false
+	}
 }
 
 func cloneNode(source *node) *node {

@@ -16,7 +16,7 @@ import (
 // snapshot for lock-free request matching.
 type Engine struct {
 	handlers       atomic.Value // stores []HandlerFunc
-	routes         atomic.Value // stores *router.Table
+	routes         atomic.Pointer[router.Table]
 	templates      atomic.Value // stores *rendererBox
 	errors         atomic.Value // stores *errorHandlerBox
 	binding        atomic.Value // stores *binding.Config
@@ -40,7 +40,7 @@ type rendererBox struct {
 
 type routeEntry struct {
 	local    []HandlerFunc
-	prepared atomic.Value // stores preparedRouteChain
+	prepared atomic.Pointer[preparedRouteChain]
 }
 
 type preparedRouteChain struct {
@@ -287,7 +287,7 @@ func (e *Engine) routeSnapshot() *router.Table {
 	if value == nil {
 		return router.New()
 	}
-	return value.(*router.Table)
+	return value
 }
 
 // Routes returns a copy of all routes registered before request serving began.
@@ -315,15 +315,12 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			writer.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-		context := newContext(&e.contextPool, writer, request, e.preparedChain(entry))
-		defer context.release(&e.contextPool)
-		context.setRenderer(e.templateSnapshot())
-		context.setBindingConfig(e.bindingConfig())
+		context := newContext(&e.contextPool, writer, request, e.preparedChain(entry), e)
 		context.Next()
+		context.release(&e.contextPool)
 		return
 	}
-	context := newContext(&e.contextPool, writer, request, nil)
-	defer context.release(&e.contextPool)
+	context := newContext(&e.contextPool, writer, request, nil, e)
 	paramsStorage := context.paramsStorage[:0]
 	value, params, allowed, matched := table.MatchWithParams(request.Method, request.URL.Path, paramsStorage)
 	if cap(params) > cap(paramsStorage) {
@@ -340,55 +337,53 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 				e.writeError(context, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 			})
 			context.handlers = chain
-			context.setRenderer(e.templateSnapshot())
-			context.setBindingConfig(e.bindingConfig())
 			context.Next()
 			if !context.Written() {
 				e.writeError(context, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
 			}
+			context.release(&e.contextPool)
 			return
 		}
 		chain = append(chain, func(context *Context) {
 			e.writeError(context, http.StatusNotFound, "not_found", "route not found")
 		})
 		context.handlers = chain
-		context.setRenderer(e.templateSnapshot())
-		context.setBindingConfig(e.bindingConfig())
 		context.Next()
 		if !context.Written() {
 			e.writeError(context, http.StatusNotFound, "not_found", "route not found")
 		}
+		context.release(&e.contextPool)
 		return
 	}
 	entry, ok := value.(*routeEntry)
 	if !ok || entry == nil {
 		writer.WriteHeader(http.StatusInternalServerError)
+		context.release(&e.contextPool)
 		return
 	}
 	chain := e.preparedChain(entry)
 	context.handlers = chain
 	context.setParams(params)
-	context.setRenderer(e.templateSnapshot())
-	context.setBindingConfig(e.bindingConfig())
 	context.Next()
 	if context.Written() {
+		context.release(&e.contextPool)
 		return
 	}
+	context.release(&e.contextPool)
 }
 
 func (e *Engine) preparedChain(entry *routeEntry) []HandlerFunc {
 	version := e.handlerVersion.Load()
 	if cached := entry.prepared.Load(); cached != nil {
-		chain := cached.(preparedRouteChain)
-		if chain.version == version {
-			return chain.handlers
+		if cached.version == version {
+			return cached.handlers
 		}
 	}
 	global := e.handlerSnapshot()
 	handlers := make([]HandlerFunc, 0, len(global)+len(entry.local))
 	handlers = append(handlers, global...)
 	handlers = append(handlers, entry.local...)
-	entry.prepared.Store(preparedRouteChain{version: version, handlers: handlers})
+	entry.prepared.Store(&preparedRouteChain{version: version, handlers: handlers})
 	return handlers
 }
 

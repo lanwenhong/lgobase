@@ -280,3 +280,32 @@ Engine 先查询静态路由索引。命中后直接执行预组合处理器链�
 | 静态分配 | 0 allocs/op | 0 allocs/op | 不变 |
 
 当前静态路由主要剩余 Engine Context 初始化、ResponseWriter 包装和处理器执行开销。
+## P0-11 静态请求 Context 热路径收敛
+
+静态请求不再无条件读取模板和绑定配置。Context 保存 Engine 引用，在 `HTML`、`Bind`、
+`ShouldBindJSON` 和 multipart 上传真正使用这些功能时才加载对应配置。响应写入器改为嵌入
+Context，避免每个请求额外获取一个 `sync.Pool` 对象。静态分支显式回收 Context，避免
+`defer` 出现在请求热路径。可选的 Writer 能力仍然按首次使用加载并缓存。
+
+| 场景 | 优化后 | 内存 | 分配 |
+| --- | ---: | ---: | ---: |
+| 静态 route-only | 约 39 ns/op | 0 B/op | 0 allocs/op |
+| 单参数 route-only | 约 94 ns/op | 0 B/op | 0 allocs/op |
+| 路由 + JSON | 约 1310 ns/op | 1450 B/op | 17 allocs/op |
+
+JSON 基准受本机调度波动影响，本轮没有把它作为收益项。HTML、Bind、ShouldBindJSON、
+multipart、Flush、Hijack 和 Push 的行为测试、竞态测试及 `go vet` 均通过。
+
+## P0-12 标准 HTTP 方法直接索引
+
+GET、POST、PUT、PATCH、DELETE、HEAD 和 OPTIONS 的方法树指针现在同时保存在固定数组中。
+静态命中路径只需读取数组元素和路径索引，非标准方法继续使用原 map 和规范化逻辑。路由
+快照复制时同步复制数组，注册冲突和方法不匹配语义保持不变。
+
+| 场景 | lgobase | Gin | 内存 / 分配 |
+| --- | ---: | ---: | ---: |
+| 静态 route-only | 约 39 ns/op | 约 31 ns/op | 0 B/op，0 allocs/op |
+| 单参数 route-only | 约 94 ns/op | 约 40 ns/op | 0 B/op，0 allocs/op |
+| 多参数 route-only | 约 249 ns/op | 约 87 ns/op | lgobase 256 B/op，1 alloc/op |
+
+多参数路径的剩余分配来自参数存储，静态路径已经接近 Gin 的纯分发成本。
