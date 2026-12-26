@@ -8,7 +8,7 @@
 | 场景 | lgobase 耗时 | Gin 耗时 | lgobase 内存 | Gin 内存 | lgobase 分配 | Gin 分配 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | 路由 + JSON | 1007 ns/op | 907 ns/op | 1483 B/op | 1450 B/op | 17 | 17 |
-| 恢复 + Request ID + Trace + JSON | 2288 ns/op | 2315 ns/op | 2237 B/op | 2972 B/op | 32 | 41 |
+| 恢复 + Request ID + Trace + JSON | 2206 ns/op | 2287 ns/op | 2237 B/op | 2972 B/op | 32 | 41 |
 
 基线来自 Apple M2、Go 1.27.5、Gin 1.11.0，每项运行 2 秒并重复 5 次，表格取中位数。
 
@@ -137,6 +137,16 @@ allocs/op。CPU profile 的主要成本是 RequestID 和 TraceContext 使用 UUI
 405.9 ns/op、993 B/op、9 allocs/op 降到 324.0 ns/op、608 B/op、7 allocs/op。重复设置时
 最新 DB 和 Router 值的行为测试、竞态测试和 `go vet` 均通过。
 
+### P1-6 高频 Context 值专用槽位（已完成）
+
+RequestID 和 TraceContext 每次都会写入四个固定键，继续走通用 map 会产生字符串哈希和查找
+开销。为这些键增加池化 Context 内的专用槽位，其他业务键仍然使用通用 map，保持 `Set/Get`
+的通用行为。
+
+本次将 `request_id`、`trace_id`、`client_service` 和 `trace_depth` 映射到四个槽位。中间件
+链分配和内存保持 32 allocs/op、2237 B/op，五轮中位数耗时从 2288 降到 2206 ns/op。
+8 线程并发中位数约 1889 ns/op、24 allocs/op，竞态测试和 `go vet` 均通过。
+
 ## 单项交付流程
 
 1. 运行基线 benchmark 并保存原始输出。
@@ -149,5 +159,5 @@ allocs/op。CPU profile 的主要成本是 RequestID 和 TraceContext 使用 UUI
 
 ## 当前建议顺序
 
-P0-1 至 P0-5、P1-1 至 P1-5 已完成。下一项继续评估 Timeout 等中间件中的
+P0-1 至 P0-5、P1-1 至 P1-6 已完成。下一项继续评估 Timeout 等中间件中的
 `Request.WithContext` 请求期开销，只有在不改变标准 `c.Request.Context()` 语义时才进行合并。

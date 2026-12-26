@@ -770,7 +770,11 @@ func TestContextPoolClearsRequestStateBetweenRequests(t *testing.T) {
 		if _, ok := c.Get("previous"); ok {
 			t.Fatal("request value leaked from a previous request")
 		}
+		if _, ok := c.Get("request_id"); ok {
+			t.Fatal("special request value leaked from a previous request")
+		}
 		c.Set("previous", "request-local")
+		c.Set("request_id", "special-request-local")
 		_ = c.NoContent(http.StatusNoContent)
 	}); err != nil {
 		t.Fatal(err)

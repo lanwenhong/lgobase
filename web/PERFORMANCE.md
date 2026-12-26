@@ -24,7 +24,7 @@ go test ./web/integration -run '^$' \
 | 场景 | lgobase 耗时 | Gin 耗时 | 耗时差异 | lgobase 内存 | Gin 内存 | 内存差异 | lgobase 分配 | Gin 分配 | 分配差异 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | 路由 + JSON | 1007 ns/op | 907 ns/op | +11.1% | 1483 B/op | 1450 B/op | +2.3% | 17 | 17 | 0% |
-| 恢复 + Request ID + Trace + JSON | 2288 ns/op | 2315 ns/op | -1.2% | 2237 B/op | 2972 B/op | -24.7% | 32 | 41 | -22.0% |
+| 恢复 + Request ID + Trace + JSON | 2206 ns/op | 2287 ns/op | -3.5% | 2237 B/op | 2972 B/op | -24.7% | 32 | 41 | -22.0% |
 
 ## 结论
 
@@ -195,3 +195,18 @@ CPU profile 的主要热点是 RequestID 和 TraceContext 为每个请求生成 
 
 该 benchmark 使用零值 DB 和 Router，仅测量依赖注入与请求处理开销，不执行数据库操作。
 现有 ORM 注入和上下文读取测试继续通过。
+
+## P1-6 高频 Context 值专用槽位
+
+RequestID 和 TraceContext 使用的四个固定键现在存入 Context 的专用槽位，其他键仍使用
+通用 map。槽位在每次请求开始时重置，释放时清空，避免跨请求泄漏。
+
+| 指标 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| 中间件链耗时 | 2288 ns/op | 2206 ns/op | 减少约 3.6% |
+| 中间件链内存 | 2237 B/op | 2237 B/op | 不变 |
+| 中间件链分配次数 | 32 | 32 | 不变 |
+| 8 线程中间件链 | 1956 ns/op，26 allocs/op | 1889 ns/op，24 allocs/op | 约减少 3.4% |
+
+本轮 Gin 串行中位数为 2287 ns/op、2972 B/op、41 allocs/op，8 线程中位数为 2095 ns/op、
+1948 B/op、33 allocs/op。专用槽位只处理四个框架键，不改变用户自定义键的 map 行为。

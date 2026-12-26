@@ -47,6 +47,8 @@ type Context struct {
 	handlers        []HandlerFunc
 	index           int
 	values          map[string]any
+	specialValues   [4]any
+	specialValueSet uint8
 	params          Params
 	renderer        render.Renderer
 	binding         binding.Config
@@ -90,6 +92,8 @@ func newContext(writer http.ResponseWriter, request *http.Request, handlers []Ha
 	if context.values != nil {
 		clear(context.values)
 	}
+	context.specialValues = [4]any{}
+	context.specialValueSet = 0
 	context.params = nil
 	context.renderer = nil
 	context.binding = binding.Config{}
@@ -135,6 +139,8 @@ func (c *Context) release() {
 	} else {
 		c.values = nil
 	}
+	c.specialValues = [4]any{}
+	c.specialValueSet = 0
 	c.params = nil
 	c.renderer = nil
 	c.binding = binding.Config{}
@@ -195,6 +201,11 @@ func (c *Context) Set(key string, value any) {
 	if c == nil {
 		return
 	}
+	if index, ok := specialContextValueIndex(key); ok {
+		c.specialValues[index] = value
+		c.specialValueSet |= 1 << index
+		return
+	}
 	if c.values == nil {
 		c.values = make(map[string]any)
 	}
@@ -203,11 +214,35 @@ func (c *Context) Set(key string, value any) {
 
 // Get reads a request-scoped value.
 func (c *Context) Get(key string) (any, bool) {
-	if c == nil || c.values == nil {
+	if c == nil {
+		return nil, false
+	}
+	if index, ok := specialContextValueIndex(key); ok {
+		if c.specialValueSet&(1<<index) == 0 {
+			return nil, false
+		}
+		return c.specialValues[index], true
+	}
+	if c.values == nil {
 		return nil, false
 	}
 	value, ok := c.values[key]
 	return value, ok
+}
+
+func specialContextValueIndex(key string) (int, bool) {
+	switch key {
+	case "request_id":
+		return 0, true
+	case "trace_id":
+		return 1, true
+	case "client_service":
+		return 2, true
+	case "trace_depth":
+		return 3, true
+	default:
+		return 0, false
+	}
 }
 
 // Param returns the named path parameter captured by the matched route.
