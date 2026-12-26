@@ -64,11 +64,11 @@ lgobase 的内存分配和分配次数仍然更高。结果只代表内存内的
 
 | 路由类型 | lgobase | Gin | lgobase 耗时差异 |
 | --- | ---: | ---: | ---: |
-| 静态路径 `/health/live` | 160 ns/op，56 B/op，2 allocs/op | 25 ns/op，0 B/op，0 allocs/op | 约 6.4 倍 |
-| 参数路径 `/health/:id` | 171 ns/op，88 B/op，3 allocs/op | 33 ns/op，0 B/op，0 allocs/op | 约 5.1 倍 |
+| 静态路径 `/health/live` | 140 ns/op，48 B/op，1 alloc/op | 25 ns/op，0 B/op，0 allocs/op | 约 5.6 倍 |
+| 参数路径 `/health/:id` | 145 ns/op，80 B/op，2 allocs/op | 28 ns/op，0 B/op，0 allocs/op | 约 5.2 倍 |
 
-这组结果说明路由专用优化需要继续处理请求链组合、参数对象和 Context 热路径。P0-3 已直接
-使用这组 benchmark 完成复测。
+这组结果说明路由专用优化还需要继续处理参数对象和 Context 热路径。P0-3 已经消除了
+处理器链组合的一部分分配。
 
 ## P0-3 处理器链预组合
 
