@@ -7,8 +7,8 @@
 
 | 场景 | lgobase 耗时 | Gin 耗时 | lgobase 内存 | Gin 内存 | lgobase 分配 | Gin 分配 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 路由 + JSON | 1050 ns/op | 940 ns/op | 1499 B/op | 1450 B/op | 18 | 17 |
-| 恢复 + Request ID + Trace + JSON | 2231 ns/op | 2317 ns/op | 2253 B/op | 2972 B/op | 33 | 41 |
+| 路由 + JSON | 1064 ns/op | 981 ns/op | 1451 B/op | 1450 B/op | 17 | 17 |
+| 恢复 + Request ID + Trace + JSON | 2268 ns/op | 2424 ns/op | 2205 B/op | 2972 B/op | 32 | 41 |
 
 基线来自 Apple M2、Go 1.27.5、Gin 1.11.0，每项运行 2 秒并重复 5 次，表格取中位数。
 
@@ -73,6 +73,15 @@
 生命周期测试发现，响应记录器可能继续引用该切片，后续请求复用 Context 时会改写旧响应的
 Header。为保持响应正确性和并发安全，已恢复 `Header.Set`，当前基线保留为 18 allocs/op
 和 1499 B/op。
+
+### P0-6 路由匹配结果消除临时对象（已完成）
+
+现状是路由树匹配成功后创建 `*routeMatch` 临时对象，再由调用方读取 value 和 params。
+可以直接返回三个结果值，避免成功匹配时的对象分配。
+
+本次将匹配函数改为直接返回 value、params 和 found。静态、单参数路由从 1 alloc/op 降到
+0 alloc/op，多参数路由从 2 降到 1 alloc/op。完整路由 JSON 从 18 降到 17 allocs/op、
+1499 降到 1451 B/op。路由行为、参数顺序、竞态测试和 `go vet` 均通过。
 
 ### P1-1 请求上下文注入优化
 
@@ -158,5 +167,5 @@ RequestID 和 TraceContext 每次都会写入四个固定键，继续走通用 m
 
 ## 当前建议顺序
 
-P0-1 至 P0-4、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项继续评估 Timeout 等中间件中的
+P0-1 至 P0-4、P0-6、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项继续评估 Timeout 等中间件中的
 `Request.WithContext` 请求期开销，只有在不改变标准 `c.Request.Context()` 语义时才进行合并。

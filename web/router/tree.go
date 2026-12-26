@@ -54,11 +54,6 @@ type node struct {
 	set      bool
 }
 
-type routeMatch struct {
-	value  any
-	params Params
-}
-
 // New returns an empty route table.
 func New() *Table {
 	return &Table{methods: make(map[string]*methodTree)}
@@ -162,8 +157,8 @@ func (t *Table) MatchWithParams(method, path string, params Params) (value any, 
 	method, err = normalizeMethod(method)
 	if err == nil {
 		if tree := t.methods[method]; tree != nil {
-			if matched, found := tree.root.match(parts, 0, params[:0]); found {
-				return matched.value, matched.params, nil, true
+			if value, matchedParams, found := tree.root.match(parts, 0, params[:0]); found {
+				return value, matchedParams, nil, true
 			}
 		}
 	}
@@ -171,7 +166,7 @@ func (t *Table) MatchWithParams(method, path string, params Params) (value any, 
 		if registeredMethod == method {
 			continue
 		}
-		if _, found := tree.root.match(parts, 0, nil); found {
+		if _, _, found := tree.root.match(parts, 0, nil); found {
 			allowed = append(allowed, registeredMethod)
 		}
 	}
@@ -179,43 +174,43 @@ func (t *Table) MatchWithParams(method, path string, params Params) (value any, 
 	return nil, nil, allowed, false
 }
 
-func (n *node) match(parts []string, index int, params Params) (*routeMatch, bool) {
+func (n *node) match(parts []string, index int, params Params) (any, Params, bool) {
 	if n == nil {
-		return nil, false
+		return nil, nil, false
 	}
 	if index == len(parts) {
 		if n.set {
-			return &routeMatch{value: n.value, params: params}, true
+			return n.value, params, true
 		}
 		// A catch-all route may match the empty remainder after its prefix.
 		if n.wildcard != nil && n.wildcard.set {
 			captured := appendParams(params, Param{Key: n.wildcard.wildKey, Value: ""})
-			return &routeMatch{value: n.wildcard.value, params: captured}, true
+			return n.wildcard.value, captured, true
 		}
-		return nil, false
+		return nil, nil, false
 	}
 
 	if child := n.static[parts[index]]; child != nil {
-		if matched, found := child.match(parts, index+1, params); found {
-			return matched, true
+		if value, matchedParams, found := child.match(parts, index+1, params); found {
+			return value, matchedParams, true
 		}
 	}
 	if n.param != nil {
 		captured := appendParams(params, Param{Key: n.param.paramKey, Value: parts[index]})
-		if matched, found := n.param.match(parts, index+1, captured); found {
-			return matched, true
+		if value, matchedParams, found := n.param.match(parts, index+1, captured); found {
+			return value, matchedParams, true
 		}
 	}
 	if n.wildcard != nil {
 		captured := appendParams(params, Param{Key: n.wildcard.wildKey, Value: strings.Join(parts[index:], "/")})
 		if n.wildcard.set {
-			return &routeMatch{value: n.wildcard.value, params: captured}, true
+			return n.wildcard.value, captured, true
 		}
-		if matched, found := n.wildcard.match(parts, len(parts), captured); found {
-			return matched, true
+		if value, matchedParams, found := n.wildcard.match(parts, len(parts), captured); found {
+			return value, matchedParams, true
 		}
 	}
-	return nil, false
+	return nil, nil, false
 }
 
 func appendParams(params Params, param Param) Params {

@@ -23,12 +23,12 @@ go test ./web/integration -run '^$' \
 
 | 场景 | lgobase 耗时 | Gin 耗时 | 耗时差异 | lgobase 内存 | Gin 内存 | 内存差异 | lgobase 分配 | Gin 分配 | 分配差异 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 路由 + JSON | 1050 ns/op | 940 ns/op | +11.8% | 1499 B/op | 1450 B/op | +3.4% | 18 | 17 | +5.9% |
-| 恢复 + Request ID + Trace + JSON | 2231 ns/op | 2317 ns/op | -3.7% | 2253 B/op | 2972 B/op | -24.2% | 33 | 41 | -19.5% |
+| 路由 + JSON | 1064 ns/op | 981 ns/op | +8.5% | 1451 B/op | 1450 B/op | +0.1% | 17 | 17 | 0% |
+| 恢复 + Request ID + Trace + JSON | 2268 ns/op | 2424 ns/op | -6.4% | 2205 B/op | 2972 B/op | -25.8% | 32 | 41 | -22.0% |
 
 ## 结论
 
-这组测试中路由 JSON 的耗时 Gin 仍略快。中间件链的分配次数和内存已经低于 Gin，耗时
+这组测试中路由 JSON 的耗时 Gin 仍略快，分配次数已经持平。中间件链的分配次数和内存已经低于 Gin，耗时
 处于同一水平。结果只代表内存内的框架处理开销，不包含数据库、
 日志 I/O、网络传输和业务逻辑。
 
@@ -116,6 +116,21 @@ go test ./web/integration -run '^$' \
 
 当前安全基线是路由 JSON 1050 ns/op、1499 B/op、18 allocs/op，中间件链 2231 ns/op、
 2253 B/op、33 allocs/op。跨响应 Header 生命周期测试确认旧响应不会被后续请求改写。
+
+## P0-6 路由匹配结果消除临时对象
+
+路由树匹配成功后直接返回 value、params 和 found，移除了 `*routeMatch` 临时对象。
+
+| 场景 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| 静态路由 | 149.6 ns/op，1 alloc/op | 149.6 ns/op，0 alloc/op | 减少 1 次分配 |
+| 单参数路由 | 149.4 ns/op，1 alloc/op | 149.4 ns/op，0 alloc/op | 减少 1 次分配 |
+| 多参数路由 | 261 ns/op，2 allocs/op | 258 ns/op，1 alloc/op | 减少 1 次分配 |
+| 路由 + JSON 内存 | 1499 B/op | 1451 B/op | 减少 48 B/op |
+| 路由 + JSON 分配 | 18 | 17 | 减少 1 次 |
+
+完整路由 JSON 的耗时受本机调度影响，当前五轮中位数为 1064 ns/op，Gin 为 981 ns/op。
+分配次数已与 Gin 持平，路由专用场景的剩余差距主要来自树遍历和 Context/ResponseWriter 热路径。
 
 ## P1-1 请求上下文注入优化
 
