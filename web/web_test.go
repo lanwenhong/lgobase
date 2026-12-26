@@ -708,3 +708,23 @@ func TestContextHijackUsesStandardResponseController(t *testing.T) {
 		t.Fatalf("hijack fallback response = %d", recorder.Code)
 	}
 }
+
+func TestContextPoolClearsRequestStateBetweenRequests(t *testing.T) {
+	engine := web.New()
+	if err := engine.GET("/pool", func(c *web.Context) {
+		if _, ok := c.Get("previous"); ok {
+			t.Fatal("request value leaked from a previous request")
+		}
+		c.Set("previous", "request-local")
+		_ = c.NoContent(http.StatusNoContent)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for attempt := 0; attempt < 3; attempt++ {
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/pool", nil))
+		if recorder.Code != http.StatusNoContent {
+			t.Fatalf("request %d status = %d", attempt, recorder.Code)
+		}
+	}
+}

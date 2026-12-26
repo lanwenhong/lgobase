@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 
 	"github.com/lanwenhong/lgobase/orm"
 	"github.com/lanwenhong/lgobase/web/binding"
@@ -56,15 +57,39 @@ type Context struct {
 	cleanups      []func()
 }
 
+var (
+	contextPool        sync.Pool
+	responseWriterPool sync.Pool
+)
+
 func newContext(writer http.ResponseWriter, request *http.Request, handlers []HandlerFunc) *Context {
-	wrapped := &responseWriter{ResponseWriter: writer}
-	return &Context{
-		Request:  request,
-		Writer:   wrapped,
-		handlers: handlers,
-		index:    -1,
-		response: wrapped,
+	wrapped, _ := responseWriterPool.Get().(*responseWriter)
+	if wrapped == nil {
+		wrapped = new(responseWriter)
 	}
+	wrapped.ResponseWriter = writer
+	wrapped.status = 0
+	wrapped.wroteHeader = false
+	wrapped.bytes = 0
+
+	context, _ := contextPool.Get().(*Context)
+	if context == nil {
+		context = new(Context)
+	}
+	context.Request = request
+	context.Writer = wrapped
+	context.handlers = handlers
+	context.index = -1
+	context.values = nil
+	context.params = nil
+	context.renderer = nil
+	context.binding = binding.Config{}
+	context.db = nil
+	context.router = nil
+	context.response = wrapped
+	context.multipartForm = nil
+	context.cleanups = nil
+	return context
 }
 
 func (c *Context) addCleanup(cleanup func()) {
@@ -82,6 +107,29 @@ func (c *Context) cleanup() {
 		c.cleanups[index]()
 	}
 	c.cleanups = nil
+}
+
+func (c *Context) release() {
+	if c == nil {
+		return
+	}
+	c.cleanup()
+	if c.response != nil {
+		c.response.reset()
+		responseWriterPool.Put(c.response)
+	}
+	c.Request = nil
+	c.Writer = nil
+	c.handlers = nil
+	c.values = nil
+	c.params = nil
+	c.renderer = nil
+	c.binding = binding.Config{}
+	c.db = nil
+	c.router = nil
+	c.response = nil
+	c.multipartForm = nil
+	contextPool.Put(c)
 }
 
 // Next executes the remaining handlers in registration order. A handler can
@@ -439,6 +487,13 @@ type responseWriter struct {
 	status      int
 	wroteHeader bool
 	bytes       int
+}
+
+func (w *responseWriter) reset() {
+	w.ResponseWriter = nil
+	w.status = 0
+	w.wroteHeader = false
+	w.bytes = 0
 }
 
 func (w *responseWriter) WriteHeader(status int) {
