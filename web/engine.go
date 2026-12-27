@@ -313,16 +313,18 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 	e.started.Store(true)
 	table := e.routeSnapshot()
-	if value, matched := table.MatchStatic(request.Method, request.URL.Path); matched {
-		entry, ok := value.(*routeEntry)
-		if !ok || entry == nil {
-			writer.WriteHeader(http.StatusInternalServerError)
+	if table.HasStaticRoutes() {
+		if value, matched := table.MatchStatic(request.Method, request.URL.Path); matched {
+			entry, ok := value.(*routeEntry)
+			if !ok || entry == nil {
+				writer.WriteHeader(http.StatusInternalServerError)
+				return
+			}
+			context := newContext(&e.contextPool, writer, request, e.preparedChain(entry), e)
+			context.Next()
+			context.release(&e.contextPool)
 			return
 		}
-		context := newContext(&e.contextPool, writer, request, e.preparedChain(entry), e)
-		context.Next()
-		context.release(&e.contextPool)
-		return
 	}
 	context := newContext(&e.contextPool, writer, request, nil, e)
 	paramsStorage := context.paramsStorage[:0]
@@ -367,12 +369,8 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 	chain := e.preparedChain(entry)
 	context.handlers = chain
-	context.setParams(params)
+	context.params = params
 	context.Next()
-	if context.Written() {
-		context.release(&e.contextPool)
-		return
-	}
 	context.release(&e.contextPool)
 }
 

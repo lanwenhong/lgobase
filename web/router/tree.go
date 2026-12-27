@@ -30,9 +30,10 @@ type Params []Param
 
 // Table is an immutable collection of method-specific route trees.
 type Table struct {
-	methods  map[string]*methodTree
-	standard [7]*methodTree
-	routes   []Route
+	methods         map[string]*methodTree
+	standard        [7]*methodTree
+	hasStaticRoutes bool
+	routes          []Route
 }
 
 // Route describes one statically registered method and path.
@@ -145,6 +146,7 @@ func (t *Table) Add(method, path string, value any) (*Table, error) {
 		}
 	}
 	if allStatic {
+		next.hasStaticRoutes = true
 		if tree.exact == nil {
 			tree.exact = make(map[string]any)
 		}
@@ -194,6 +196,13 @@ func (t *Table) Add(method, path string, value any) (*Table, error) {
 	return next, nil
 }
 
+// HasStaticRoutes reports whether the table contains at least one exact
+// static route. It lets the Engine skip the static lookup for parameter-only
+// tables.
+func (t *Table) HasStaticRoutes() bool {
+	return t != nil && t.hasStaticRoutes
+}
+
 // Routes returns a copy of the statically registered routes in registration
 // order. The returned slice can be modified without affecting the table.
 func (t *Table) Routes() []Route {
@@ -238,6 +247,9 @@ func (t *Table) MatchStatic(method, path string) (value any, ok bool) {
 	if tree == nil {
 		return nil, false
 	}
+	if len(tree.exact) == 0 {
+		return nil, false
+	}
 	if tree.exactSingle {
 		if tree.exactPath == path {
 			return tree.exactValue, true
@@ -256,14 +268,23 @@ func (t *Table) MatchWithParams(method, path string, params Params) (value any, 
 		return nil, nil, nil, false
 	}
 	var requestParts [8]string
-	tree := t.methods[method]
+	var tree *methodTree
+	if index, ok := standardMethodIndex(method); ok {
+		tree = t.standard[index]
+	} else {
+		tree = t.methods[method]
+	}
 	if tree == nil {
 		var err error
 		method, err = normalizeMethod(method)
 		if err != nil {
 			tree = nil
 		} else {
-			tree = t.methods[method]
+			if index, ok := standardMethodIndex(method); ok {
+				tree = t.standard[index]
+			} else {
+				tree = t.methods[method]
+			}
 		}
 	}
 	if tree != nil {
@@ -301,22 +322,42 @@ func (t *Table) MatchWithParams(method, path string, params Params) (value any, 
 
 func (t *methodTree) matchParamFast(path string, params Params) (any, Params, bool) {
 	route := t.paramFast
-	if !strings.HasPrefix(path, route.prefix) || !strings.HasSuffix(path, route.suffix) {
+	if !strings.HasPrefix(path, route.prefix) {
 		return nil, nil, false
 	}
 	start := len(route.prefix)
+	if route.suffix == "" {
+		if len(path) <= start {
+			return nil, nil, false
+		}
+		value := path[start:]
+		if hasRouteDelimiter(value) {
+			return nil, nil, false
+		}
+		return route.value, append(params, Param{Key: route.key, Value: value}), true
+	}
+	if !strings.HasSuffix(path, route.suffix) {
+		return nil, nil, false
+	}
 	end := len(path) - len(route.suffix)
 	if end <= start {
 		return nil, nil, false
 	}
 	value := path[start:end]
+	if hasRouteDelimiter(value) {
+		return nil, nil, false
+	}
+	return route.value, append(params, Param{Key: route.key, Value: value}), true
+}
+
+func hasRouteDelimiter(value string) bool {
 	for index := 0; index < len(value); index++ {
 		switch value[index] {
 		case '/', '?', '#':
-			return nil, nil, false
+			return true
 		}
 	}
-	return route.value, append(params, Param{Key: route.key, Value: value}), true
+	return false
 }
 
 func (n *node) match(parts []string, index int, params Params) (any, Params, bool) {
@@ -364,6 +405,7 @@ func appendParams(params Params, param Param) Params {
 
 func cloneTable(source *Table) *Table {
 	result := New()
+	result.hasStaticRoutes = source.hasStaticRoutes
 	result.routes = append(result.routes, source.routes...)
 	for method, tree := range source.methods {
 		cloned := &methodTree{
