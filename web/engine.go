@@ -21,6 +21,7 @@ type Engine struct {
 	errors         atomic.Value // stores *errorHandlerBox
 	binding        atomic.Value // stores *binding.Config
 	handlerVersion atomic.Uint64
+	hasGlobal      atomic.Bool
 	contextPool    sync.Pool // stores *Context
 	routeMu        sync.Mutex
 	started        atomic.Bool
@@ -84,6 +85,9 @@ func (e *Engine) Use(handlers ...HandlerFunc) {
 	}
 	e.handlers.Store(next)
 	e.handlerVersion.Add(1)
+	if len(next) > 0 {
+		e.hasGlobal.Store(true)
+	}
 }
 
 func (e *Engine) handlerSnapshot() []HandlerFunc {
@@ -373,6 +377,9 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 }
 
 func (e *Engine) preparedChain(entry *routeEntry) []HandlerFunc {
+	if !e.hasGlobal.Load() {
+		return entry.local
+	}
 	version := e.handlerVersion.Load()
 	if cached := entry.prepared.Load(); cached != nil {
 		if cached.version == version {

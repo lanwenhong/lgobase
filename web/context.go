@@ -144,6 +144,11 @@ func (c *Context) Next() {
 	if c == nil || c.IsAborted() {
 		return
 	}
+	if c.index == -1 && len(c.handlers) == 1 {
+		c.index = 0
+		c.handlers[0](c)
+		return
+	}
 	for c.index++; c.index < len(c.handlers); c.index++ {
 		c.handlers[c.index](c)
 		if c.IsAborted() {

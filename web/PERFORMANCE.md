@@ -317,3 +317,18 @@ GET、POST、PUT、PATCH、DELETE、HEAD 和 OPTIONS 的方法树指针现在同
 
 长测结果约为 38 ns/op，保持 0 B/op 和 0 allocs/op。Gin 同口径约为 31 ns/op，剩余差距主要
 来自 Context 池获取、回收和处理器执行。多静态路由、参数路由和方法不匹配行为继续通过测试。
+
+## P0-14 单处理器执行快路径
+
+没有全局中间件时，路由直接复用本地 handler 切片，不再执行 prepared chain 的原子读取。
+当 handler 链只有一个处理器时，`Context.Next` 直接调用该处理器，同时保留处理器内部
+调用 `Next`、`Abort` 和后置逻辑的行为。
+
+| 场景 | lgobase | Gin | 内存 / 分配 |
+| --- | ---: | ---: | ---: |
+| 静态 route-only | 约 25.5 ns/op | 约 24.7 ns/op | 0 B/op，0 allocs/op |
+| 单参数 route-only | 约 72 ns/op | 约 29 ns/op | 0 B/op，0 allocs/op |
+| 路由 + JSON | 约 1110 ns/op | 约 1000 ns/op | 双方 1450 B/op，17 allocs/op |
+
+静态路由已经与 Gin 基本持平。参数路由的剩余成本主要来自参数匹配和参数存储，不属于
+静态分发路径。

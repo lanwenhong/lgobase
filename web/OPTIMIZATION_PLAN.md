@@ -224,6 +224,14 @@ multipart 上传及响应 Writer 能力测试均通过。
 当前静态 route-only 约 39 ns/op，单参数约 94 ns/op，多参数约 249 ns/op。三者保持原有
 分配指标，`go test -race ./web/...` 和 `go vet ./web/...` 已通过。
 
+### P0-14 单处理器执行快路径（已完成）
+
+没有全局中间件时直接使用路由本地 handler 切片，单 handler 链由 `Context.Next` 走直接调用
+路径。处理器内部的 `Next`、`Abort` 和后置逻辑保持原语义。
+
+静态 route-only 约 25.5 ns/op，Gin 约 24.7 ns/op，双方保持 0 B/op 和 0 allocs/op。完整
+JSON 和中间件链基准没有回退，竞态测试和 vet 已通过。
+
 ### P0-13 单静态路由直接比较（已完成）
 
 方法树只有一条静态路由时跳过路径 map 查找，直接比较保存的路径字符串。存在多条静态路由
