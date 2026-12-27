@@ -136,6 +136,13 @@ func bindJSON(request *http.Request, destination any, config Config) error {
 		}
 		return ErrInvalidJSON
 	}
+	// For the normal known-length request, InputOffset reaches Content-Length
+	// when the first JSON value consumed the complete body. Avoid a second
+	// decoder pass while retaining the trailing-value check for whitespace,
+	// additional JSON values, and unknown-length readers.
+	if limited == nil && request.ContentLength >= 0 && decoder.InputOffset() == request.ContentLength {
+		return nil
+	}
 	var extra any
 	if err := decoder.Decode(&extra); err != io.EOF {
 		return ErrInvalidJSON

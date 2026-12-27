@@ -13,8 +13,13 @@ type fieldMeta struct {
 	jsonName   string
 	source     string
 	sourceName string
-	validate   string
+	rules      []validationRule
 	typeOf     reflect.Type
+}
+
+type validationRule struct {
+	name     string
+	argument string
 }
 
 type structMeta struct {
@@ -83,10 +88,29 @@ func buildMetadata(typ reflect.Type, prefix []int, prefixName string, metadata *
 			jsonName:   jsonName,
 			source:     source,
 			sourceName: sourceName,
-			validate:   field.Tag.Get("validate"),
+			rules:      compileValidationRules(field.Tag.Get("validate")),
 			typeOf:     fieldType,
 		})
 	}
+}
+
+func compileValidationRules(tag string) []validationRule {
+	if tag == "" {
+		return nil
+	}
+	parts := strings.Split(tag, ",")
+	rules := make([]validationRule, 0, len(parts))
+	for _, part := range parts {
+		name, argument := splitRule(part)
+		if name == "" || name == "-" {
+			continue
+		}
+		rules = append(rules, validationRule{name: name, argument: argument})
+	}
+	if len(rules) == 0 {
+		return nil
+	}
+	return rules
 }
 
 func sourceTag(field reflect.StructField) (source, name string, skip bool) {

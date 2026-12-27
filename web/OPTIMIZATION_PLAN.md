@@ -319,3 +319,13 @@ JSON 类型和语法错误通过类型分支归一化，只有 unknown-field 需
 绑定失败基准覆盖空 body、非法 JSON、unknown field、类型转换失败和 body 超限。常见失败场景的
 内存和分配已经与 Gin 持平，空 body 与已知长度超限还少于 Gin。绑定单元测试、web 测试、race 和
 vet 已通过。
+
+### P0-25 成功 JSON 绑定路径优化（已完成）
+
+成功 JSON 绑定现在复用 metadata 中预编译的校验规则，避免每个请求重复拆分 `validate` 标签。
+已知长度且首个 JSON 值正好消费完整 body 时，通过 `Decoder.InputOffset` 跳过第二次 Decode。尾随
+空白、额外 JSON 值和未知长度请求仍执行完整校验。
+
+简单成功 JSON 从约 555–568 ns 降到 530–544 ns，分配从 593 B、7 allocs 降到 577 B、6 allocs。
+嵌套结构体、切片和校验标签从约 1491–1548 ns、1066 B、20 allocs 降到 1228–1344 ns、809 B、
+9 allocs，已达到或略优于 Gin 对照。相关回归测试、race 和 vet 已通过。

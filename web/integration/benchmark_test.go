@@ -637,6 +637,34 @@ type benchmarkBindingRequest struct {
 	Age  int    `json:"age"`
 }
 
+type benchmarkBindingNestedRequest struct {
+	Name    string                  `json:"name" validate:"required" binding:"required"`
+	Age     int                     `json:"age" validate:"gte=18" binding:"gte=18"`
+	Address benchmarkBindingAddress `json:"address"`
+	Tags    []string                `json:"tags" validate:"min=1" binding:"min=1"`
+}
+
+type benchmarkBindingAddress struct {
+	City string `json:"city" validate:"required" binding:"required"`
+	Zip  int    `json:"zip" validate:"gte=100000" binding:"gte=100000"`
+}
+
+func BenchmarkLgoBindValidJSON(b *testing.B) {
+	benchmarkLgoBindSuccess(b, []byte(`{"name":"alice","age":30}`), false)
+}
+
+func BenchmarkGinBindValidJSON(b *testing.B) {
+	benchmarkGinBindSuccess(b, []byte(`{"name":"alice","age":30}`), false)
+}
+
+func BenchmarkLgoBindValidNestedJSON(b *testing.B) {
+	benchmarkLgoBindSuccess(b, []byte(`{"name":"alice","age":30,"address":{"city":"shanghai","zip":200001},"tags":["go","web"]}`), true)
+}
+
+func BenchmarkGinBindValidNestedJSON(b *testing.B) {
+	benchmarkGinBindSuccess(b, []byte(`{"name":"alice","age":30,"address":{"city":"shanghai","zip":200001},"tags":["go","web"]}`), true)
+}
+
 func BenchmarkLgoBindEmptyJSON(b *testing.B) {
 	benchmarkLgoBindFailure(b, nil, false)
 }
@@ -732,6 +760,72 @@ func benchmarkGinBindFailure(b *testing.B, payload []byte, bodyLimit bool) {
 		writer.reset()
 		engine.ServeHTTP(writer, request)
 		if writer.status != http.StatusBadRequest {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func benchmarkLgoBindSuccess(b *testing.B, payload []byte, nested bool) {
+	engine := web.New()
+	if err := engine.POST("/bind", func(c *web.Context) {
+		var err error
+		if nested {
+			var input benchmarkBindingNestedRequest
+			err = c.ShouldBindJSON(&input)
+		} else {
+			var input benchmarkBindingRequest
+			err = c.ShouldBindJSON(&input)
+		}
+		if err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}); err != nil {
+		b.Fatal(err)
+	}
+	request, body := benchmarkBindingRequestWithBody(payload)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		body.reset()
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func benchmarkGinBindSuccess(b *testing.B, payload []byte, nested bool) {
+	gin.SetMode(gin.ReleaseMode)
+	gin.EnableJsonDecoderDisallowUnknownFields()
+	engine := gin.New()
+	engine.POST("/bind", func(c *gin.Context) {
+		var err error
+		if nested {
+			var input benchmarkBindingNestedRequest
+			err = c.ShouldBindJSON(&input)
+		} else {
+			var input benchmarkBindingRequest
+			err = c.ShouldBindJSON(&input)
+		}
+		if err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	})
+	request, body := benchmarkBindingRequestWithBody(payload)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		body.reset()
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
 			b.Fatalf("status = %d", writer.status)
 		}
 	}

@@ -485,3 +485,20 @@ field 从约 1355 B/op、15 allocs 降到 769 B/op、12 allocs，类型转换失
 14 allocs 降到 800 B/op、10 allocs。body 上限在已知长度时可以在 decoder 创建前拒绝，未知长度
 仍走流式限制器。截断 JSON 现在通过 `io.ErrUnexpectedEOF` 直接分类，跳过错误字符串扫描。
 绑定行为、尾随 JSON、未知长度 body 限制、race 和 vet 均有覆盖。
+
+## P0-25 成功 JSON 绑定路径优化
+
+成功绑定基准覆盖简单结构体和包含嵌套结构体、切片及校验标签的请求。校验规则现在在已有的
+结构体 metadata 缓存中预编译，单次请求不再重复执行 `strings.Split`。已知 `Content-Length`
+且 decoder 已消费完整 body 时，直接通过 `InputOffset` 判断没有尾随内容，跳过第二次 Decode。
+存在空白、额外 JSON 值或未知长度时仍保留完整尾随内容校验。
+
+以下数据来自 Go 1.27.5、Apple M2，同一 benchmark writer，`-benchtime=2s -count=3`。
+
+| 场景 | 优化前 lgobase | 优化后 lgobase | Gin | 优化后内存 / 分配 |
+| --- | ---: | ---: | ---: | ---: |
+| 简单成功 JSON | 约 555–568 ns | 约 530–544 ns | 约 559–576 ns | lgobase 577 B/op，6 allocs，Gin 相同 |
+| 嵌套、切片和校验标签 | 约 1491–1548 ns | 约 1228–1344 ns | 约 1267–1299 ns | lgobase 809 B/op，9 allocs，Gin 810 B/op，9 allocs |
+
+嵌套成功绑定耗时下降约 17%–21%，分配从 1066 B/op、20 allocs 降到 809 B/op、9 allocs。
+尾随 JSON 的已知长度和未知长度回归测试均保留，绑定测试、web 测试、race 和 vet 均通过。

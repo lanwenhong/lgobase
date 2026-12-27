@@ -137,14 +137,16 @@ func TestBindFormMultipartAndBodyLimit(t *testing.T) {
 }
 
 func TestBindJSONRejectsTrailingValueWithUnknownLength(t *testing.T) {
-	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"name":"alice"}{"name":"bob"}`))
-	req.ContentLength = -1
-	req.Header.Set("Content-Type", "application/json")
-	var destination struct {
-		Name string `json:"name"`
-	}
-	if err := binding.BindJSON(req, &destination, binding.DefaultConfig()); !errors.Is(err, binding.ErrInvalidJSON) {
-		t.Fatalf("trailing JSON error = %v", err)
+	for _, contentLength := range []int64{-1, int64(len(`{"name":"alice"}{"name":"bob"}`))} {
+		req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"name":"alice"}{"name":"bob"}`))
+		req.ContentLength = contentLength
+		req.Header.Set("Content-Type", "application/json")
+		var destination struct {
+			Name string `json:"name"`
+		}
+		if err := binding.BindJSON(req, &destination, binding.DefaultConfig()); !errors.Is(err, binding.ErrInvalidJSON) {
+			t.Fatalf("content length %d trailing JSON error = %v", contentLength, err)
+		}
 	}
 }
 

@@ -20,26 +20,22 @@ func validate(destination any) error {
 	metadata := metadataFor(value.Type())
 	var fieldErrors Errors
 	for _, field := range metadata.fields {
-		if field.validate == "" {
+		if len(field.rules) == 0 {
 			continue
 		}
 		fieldValue, ok := fieldByIndex(value, field.index, false)
 		if !ok {
 			fieldValue = reflect.Value{}
 		}
-		for _, rule := range strings.Split(field.validate, ",") {
-			name, argument := splitRule(rule)
-			if name == "" || name == "-" {
-				continue
-			}
-			if name == "omitempty" {
+		for _, rule := range field.rules {
+			if rule.name == "omitempty" {
 				if !fieldValue.IsValid() || isZeroValue(fieldValue) {
 					break
 				}
 				continue
 			}
-			if !checkRule(fieldValue, name, argument) {
-				appendError(&fieldErrors, field.name, name, validationMessage(name))
+			if !checkRule(fieldValue, rule.name, rule.argument) {
+				appendError(&fieldErrors, field.name, rule.name, validationMessage(rule.name))
 			}
 		}
 	}
