@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	gingzip "github.com/gin-contrib/gzip"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"github.com/lanwenhong/lgobase/orm"
@@ -320,6 +321,47 @@ func BenchmarkGinStringResponse(b *testing.B) {
 	engine.GET("/health", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
 	request := httptest.NewRequest(http.MethodGet, "/health", nil)
 	writer := newStringBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusOK {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkLgoGzipResponse(b *testing.B) {
+	engine := web.New()
+	engine.Use(middleware.Gzip())
+	if err := engine.GET("/gzip", func(c *web.Context) {
+		_ = c.String(http.StatusOK, benchmarkGzipBody)
+	}); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/gzip", nil)
+	request.Header.Set("Accept-Encoding", "gzip")
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusOK {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinEquivalentGzipResponse(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.Use(gingzip.Gzip(gingzip.DefaultCompression))
+	engine.GET("/gzip", func(c *gin.Context) { c.String(http.StatusOK, benchmarkGzipBody) })
+	request := httptest.NewRequest(http.MethodGet, "/gzip", nil)
+	request.Header.Set("Accept-Encoding", "gzip")
+	writer := newBenchmarkResponseWriter()
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -1399,6 +1441,8 @@ type benchmarkResponseWriter struct {
 	header http.Header
 	status int
 }
+
+const benchmarkGzipBody = "compressible response compressible response compressible response compressible response compressible response compressible response compressible response compressible response compressible response compressible response "
 
 type stringBenchmarkResponseWriter struct {
 	header http.Header

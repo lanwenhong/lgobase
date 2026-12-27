@@ -593,3 +593,15 @@ Gzip 中间件的编码协商从多次 `strings.Split` 改为索引扫描，内�
 
 压缩响应本身仍由标准库 `compress/gzip` 负责，压缩级别和输出内容没有改变。新增的协商测试
 覆盖大小写、质量参数、通配符、非法质量值和不支持编码，现有 Gzip response 行为测试继续通过。
+
+### Gin Gzip 对照
+
+使用 `gin-contrib/gzip v1.2.0`，双方使用相同的响应 body、`Accept-Encoding: gzip` 请求头和
+benchmark writer。Gin 插件默认池化 `gzip.Writer`，lgobase 当前版本每次请求创建新的压缩器。
+
+| 场景 | lgobase | Gin + gin-contrib/gzip | lgobase 内存 / 分配 | Gin 内存 / 分配 |
+| --- | ---: | ---: | ---: | ---: |
+| gzip 压缩响应 | 约 121–369 µs/op | 约 2.6–3.5 µs/op | 约 1.077 MB/op，19 | 约 131 B/op，6 |
+
+这个差距主要来自压缩器生命周期管理，不代表 Gzip 协商解析本身。下一项应优先为 lgobase
+增加受控的 `gzip.Writer` 池，复用时调用 `Reset`，请求结束后清理并归还，随后重新运行相同对照。
