@@ -320,9 +320,12 @@ func (c *Context) Bind(destination any) error {
 	if c == nil || c.Request == nil {
 		return ErrNilContext
 	}
-	pathValues := make(map[string]string, len(c.params))
-	for _, param := range c.params {
-		pathValues[param.Key] = param.Value
+	var pathValues map[string]string
+	if len(c.params) > 0 {
+		pathValues = make(map[string]string, len(c.params))
+		for _, param := range c.params {
+			pathValues[param.Key] = param.Value
+		}
 	}
 	return binding.Bind(c.Request, pathValues, destination, c.ensureBindingConfig())
 }

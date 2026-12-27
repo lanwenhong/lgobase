@@ -67,6 +67,19 @@ func TestBindQueryHeaderCookieAndSlices(t *testing.T) {
 	if destination.ID != 8 || len(destination.Tags) != 2 || destination.Token != "token-1" || destination.User != "wen" || destination.When.IsZero() {
 		t.Fatalf("destination = %#v", destination)
 	}
+
+	req = httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: "tag", Value: "a"})
+	req.AddCookie(&http.Cookie{Name: "tag", Value: "b"})
+	var repeated struct {
+		Tags []string `cookie:"tag"`
+	}
+	if err := binding.Bind(req, nil, &repeated, binding.DefaultConfig()); err != nil {
+		t.Fatal(err)
+	}
+	if len(repeated.Tags) != 2 || repeated.Tags[0] != "a" || repeated.Tags[1] != "b" {
+		t.Fatalf("repeated cookies = %#v", repeated.Tags)
+	}
 }
 
 func TestBindAllocatesNestedPointers(t *testing.T) {

@@ -665,6 +665,59 @@ func BenchmarkGinBindValidNestedJSON(b *testing.B) {
 	benchmarkGinBindSuccess(b, []byte(`{"name":"alice","age":30,"address":{"city":"shanghai","zip":200001},"tags":["go","web"]}`), true)
 }
 
+type benchmarkQueryRequest struct {
+	Name string   `query:"name" form:"name" validate:"required" binding:"required"`
+	Page int      `query:"page" form:"page" validate:"gte=1" binding:"gte=1"`
+	Tags []string `query:"tag" form:"tag" validate:"min=1" binding:"min=1"`
+}
+
+type benchmarkPathQueryRequest struct {
+	ID   int `path:"id" uri:"id"`
+	Page int `query:"page" form:"page"`
+}
+
+type benchmarkHeaderCookieRequest struct {
+	Token   string `header:"X-Token"`
+	Session string `cookie:"session"`
+}
+
+type benchmarkFormRequest struct {
+	Name  string `form:"name" validate:"required" binding:"required"`
+	Count int    `form:"count" validate:"gte=1" binding:"gte=1"`
+}
+
+func BenchmarkLgoBindQuery(b *testing.B) {
+	benchmarkLgoExternalBind(b, "GET", "/search?name=alice&page=2&tag=go&tag=web", "/search", false, false, false)
+}
+
+func BenchmarkGinBindQuery(b *testing.B) {
+	benchmarkGinExternalBind(b, "GET", "/search?name=alice&page=2&tag=go&tag=web", "/search", false, false, false)
+}
+
+func BenchmarkLgoBindPathQuery(b *testing.B) {
+	benchmarkLgoExternalBind(b, "GET", "/users/42?page=2", "/users/:id", true, false, false)
+}
+
+func BenchmarkGinBindPathQuery(b *testing.B) {
+	benchmarkGinExternalBind(b, "GET", "/users/42?page=2", "/users/:id", true, false, false)
+}
+
+func BenchmarkLgoBindHeaderCookie(b *testing.B) {
+	benchmarkLgoExternalBind(b, "GET", "/session", "/session", false, true, false)
+}
+
+func BenchmarkGinBindHeaderCookie(b *testing.B) {
+	benchmarkGinExternalBind(b, "GET", "/session", "/session", false, true, false)
+}
+
+func BenchmarkLgoBindForm(b *testing.B) {
+	benchmarkLgoExternalBind(b, "POST", "/form", "/form", false, false, true)
+}
+
+func BenchmarkGinBindForm(b *testing.B) {
+	benchmarkGinExternalBind(b, "POST", "/form", "/form", false, false, true)
+}
+
 func BenchmarkLgoBindEmptyJSON(b *testing.B) {
 	benchmarkLgoBindFailure(b, nil, false)
 }
@@ -829,6 +882,148 @@ func benchmarkGinBindSuccess(b *testing.B, payload []byte, nested bool) {
 			b.Fatalf("status = %d", writer.status)
 		}
 	}
+}
+
+func benchmarkLgoExternalBind(b *testing.B, method, path, route string, pathQuery, headerCookie, form bool) {
+	engine := web.New()
+	handler := func(c *web.Context) {
+		var err error
+		switch {
+		case pathQuery:
+			var input benchmarkPathQueryRequest
+			err = c.ShouldBind(&input)
+		case headerCookie:
+			var input benchmarkHeaderCookieRequest
+			err = c.ShouldBind(&input)
+		case form:
+			var input benchmarkFormRequest
+			err = c.ShouldBind(&input)
+		default:
+			var input benchmarkQueryRequest
+			err = c.ShouldBind(&input)
+		}
+		if err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}
+	if route == "" {
+		route = path
+	}
+	if method == http.MethodPost {
+		if err := engine.POST(route, handler); err != nil {
+			b.Fatal(err)
+		}
+	} else if err := engine.GET(route, handler); err != nil {
+		b.Fatal(err)
+	}
+	payload, contentType := []byte(nil), ""
+	if form {
+		payload = []byte("name=alice&count=2")
+		contentType = "application/x-www-form-urlencoded"
+	}
+	request, body := benchmarkExternalRequest(method, path, payload, contentType)
+	if headerCookie {
+		request.Header.Set("X-Token", "token-1")
+		request.AddCookie(&http.Cookie{Name: "session", Value: "session-1"})
+	}
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		body.reset()
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func benchmarkGinExternalBind(b *testing.B, method, path, route string, pathQuery, headerCookie, form bool) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	if route == "" {
+		route = path
+	}
+	engineHandler := func(c *gin.Context) {
+		var err error
+		switch {
+		case pathQuery:
+			var input benchmarkPathQueryRequest
+			err = c.ShouldBind(&input)
+			if err == nil {
+				err = c.ShouldBindUri(&input)
+			}
+		case headerCookie:
+			var input benchmarkHeaderCookieRequest
+			err = c.ShouldBindHeader(&input)
+			if err == nil {
+				value, cookieErr := c.Cookie("session")
+				if cookieErr != nil || value == "" {
+					err = cookieErr
+				}
+			}
+		case form:
+			var input benchmarkFormRequest
+			err = c.ShouldBind(&input)
+		default:
+			var input benchmarkQueryRequest
+			err = c.ShouldBind(&input)
+		}
+		if err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}
+	if method == http.MethodPost {
+		engine.POST(route, engineHandler)
+	} else {
+		engine.GET(route, engineHandler)
+	}
+	payload, contentType := []byte(nil), ""
+	if form {
+		payload = []byte("name=alice&count=2")
+		contentType = "application/x-www-form-urlencoded"
+	}
+	request, body := benchmarkExternalRequest(method, path, payload, contentType)
+	if headerCookie {
+		request.Header.Set("X-Token", "token-1")
+		request.AddCookie(&http.Cookie{Name: "session", Value: "session-1"})
+	}
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		body.reset()
+		if form {
+			request.Form = nil
+			request.PostForm = nil
+			request.MultipartForm = nil
+		}
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func benchmarkExternalRequest(method, path string, payload []byte, contentType string) (*http.Request, *benchmarkReadCloser) {
+	request := httptest.NewRequest(method, path, nil)
+	body := &benchmarkReadCloser{data: payload}
+	if len(payload) == 0 {
+		request.Body = http.NoBody
+	} else {
+		request.Body = body
+	}
+	request.ContentLength = int64(len(payload))
+	if contentType != "" {
+		request.Header.Set("Content-Type", contentType)
+	}
+	return request, body
 }
 
 func benchmarkBindingRequestWithBody(payload []byte) (*http.Request, *benchmarkReadCloser) {

@@ -329,3 +329,13 @@ vet 已通过。
 简单成功 JSON 从约 555–568 ns 降到 530–544 ns，分配从 593 B、7 allocs 降到 577 B、6 allocs。
 嵌套结构体、切片和校验标签从约 1491–1548 ns、1066 B、20 allocs 降到 1228–1344 ns、809 B、
 9 allocs，已达到或略优于 Gin 对照。相关回归测试、race 和 vet 已通过。
+
+### P0-26 外部参数绑定路径优化（已完成）
+
+`bindExternal` 按 metadata 中实际出现的来源懒加载 query、Header 和 Cookie，去掉无关容器创建
+及 Header value 复制。字符串切片直接复用当前请求的只读值切片，避免逐项反射分配。没有路径
+参数时 `Context.Bind` 不再创建空 map。Cookie 使用 `CookiesNamed`，重复名称仍保留全部值。
+
+query、path + query、Header + Cookie 和 form-urlencoded 基准均已加入 integration benchmark。
+lgobase 的耗时已低于 Gin，query 约 931–1024 ns，path + query 约 587–600 ns，Header/Cookie
+约 483–501 ns，form 约 1217–1401 ns。绑定单元测试、web 测试、race 和 vet 已通过。

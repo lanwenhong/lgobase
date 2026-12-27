@@ -502,3 +502,25 @@ field 从约 1355 B/op、15 allocs 降到 769 B/op、12 allocs，类型转换失
 
 嵌套成功绑定耗时下降约 17%–21%，分配从 1066 B/op、20 allocs 降到 809 B/op、9 allocs。
 尾随 JSON 的已知长度和未知长度回归测试均保留，绑定测试、web 测试、race 和 vet 均通过。
+
+## P0-26 查询、路径、Header、Cookie 和表单绑定优化
+
+`bindExternal` 现在根据 metadata 中实际使用的来源懒加载 query、Header 和 Cookie。query-only
+请求不再创建空 Header/Cookie/Form 容器，也不再复制 Header value slice。字符串切片参数直接
+复用当前请求解析出的只读 `[]string`，避免重复创建切片和逐项反射赋值。没有路径参数时，
+`Context.Bind` 也不再创建空 path map。重复 Cookie 名称仍保留全部值。
+
+以下数据来自 Go 1.27.5、Apple M2，同一 benchmark writer，`-benchtime=2s -count=3`。Gin 的
+form 基准每轮清空 `Request.Form` 和 `PostForm`，避免复用请求缓存造成失真。路径和 query 在
+Gin 中分别执行 `ShouldBind` 与 `ShouldBindUri`，对应 lgobase 一次 `ShouldBind` 同时处理两类来源。
+
+| 场景 | lgobase | Gin | lgobase 内存 / 分配 | Gin 内存 / 分配 |
+| --- | ---: | ---: | ---: | ---: |
+| query 参数 | 约 931–1024 ns | 约 1059–1078 ns | 552 B/op，8 allocs | 152 B/op，4 allocs |
+| path + query | 约 587–600 ns | 约 1216–1343 ns | 448 B/op，5 allocs | 464 B/op，6 allocs |
+| Header + Cookie | 约 483–501 ns | 约 702–723 ns | 248 B/op，4 allocs | 232 B/op，3 allocs |
+| form-urlencoded | 约 1217–1401 ns | 约 1570–1620 ns | 1144 B/op，12 allocs | 1521 B/op，14 allocs |
+
+query 绑定耗时约快 5%–13%，path + query 因为一次完成两类参数绑定而明显更快。Header/Cookie
+和 form 也已低于 Gin 耗时，分配次数分别少 1 次和 2 次。绑定来源优先级、重复 Cookie、类型
+转换和校验标签均有回归覆盖。

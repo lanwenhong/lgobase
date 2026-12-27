@@ -151,45 +151,57 @@ func bindJSON(request *http.Request, destination any, config Config) error {
 }
 
 func bindExternal(request *http.Request, pathValues map[string]string, destination any, config Config, jsonMode bool) error {
-	values := sourceValues{
-		query:  make(url.Values),
-		path:   pathValues,
-		header: make(url.Values),
-		cookie: make(url.Values),
-		form:   make(url.Values),
-	}
-	if request != nil {
-		values.query = request.URL.Query()
-		for key, items := range request.Header {
-			values.header[key] = append([]string(nil), items...)
-		}
-		for _, cookie := range request.Cookies() {
-			values.cookie.Add(cookie.Name, cookie.Value)
-		}
-	}
+	values := sourceValuesFor(request, pathValues, destination, nil, jsonMode)
 	return bindValuesWithMode(destination, values, config, jsonMode)
 }
 
 type sourceValues struct {
-	query  url.Values
-	path   map[string]string
-	header url.Values
-	cookie url.Values
-	form   url.Values
+	query         url.Values
+	path          map[string]string
+	header        url.Values
+	cookie        url.Values
+	cookieRequest *http.Request
+	form          url.Values
 }
 
 func bindValues(destination any, request *http.Request, pathValues map[string]string, form url.Values, config Config) error {
-	values := sourceValues{query: make(url.Values), path: pathValues, header: make(url.Values), cookie: make(url.Values), form: form}
-	if request != nil {
-		values.query = request.URL.Query()
-		for key, items := range request.Header {
-			values.header[key] = append([]string(nil), items...)
+	values := sourceValuesFor(request, pathValues, destination, form, false)
+	return bindValuesWithMode(destination, values, config, false)
+}
+
+func sourceValuesFor(request *http.Request, pathValues map[string]string, destination any, form url.Values, jsonMode bool) sourceValues {
+	values := sourceValues{path: pathValues, form: form}
+	if request == nil {
+		return values
+	}
+	needQuery, needHeader, needCookie := false, false, false
+	for _, field := range metadataFor(reflect.TypeOf(destination)).fields {
+		if jsonMode && field.source == "" {
+			continue
 		}
-		for _, cookie := range request.Cookies() {
-			values.cookie.Add(cookie.Name, cookie.Value)
+		switch field.source {
+		case "query":
+			needQuery = true
+		case "header":
+			needHeader = true
+		case "cookie":
+			needCookie = true
 		}
 	}
-	return bindValuesWithMode(destination, values, config, false)
+	if needQuery {
+		values.query = request.URL.Query()
+	}
+	if needHeader {
+		// Header values are read-only during binding. Reusing the request map
+		// avoids copying every key and value slice on each request.
+		values.header = url.Values(request.Header)
+	}
+	if needCookie {
+		// Resolve cookie fields lazily. Request.CookiesNamed avoids building a map and
+		// parsing unrelated cookies when a destination has only one cookie field.
+		values.cookieRequest = request
+	}
+	return values
 }
 
 func bindValuesWithMode(destination any, values sourceValues, config Config, jsonMode bool) error {
@@ -236,6 +248,20 @@ func (v sourceValues) get(source, name string) ([]string, bool) {
 	case "header":
 		values = v.header
 	case "cookie":
+		if v.cookieRequest != nil {
+			cookies := v.cookieRequest.CookiesNamed(name)
+			if len(cookies) == 0 {
+				return nil, false
+			}
+			if len(cookies) == 1 {
+				return []string{cookies[0].Value}, true
+			}
+			items := make([]string, len(cookies))
+			for index, cookie := range cookies {
+				items[index] = cookie.Value
+			}
+			return items, true
+		}
 		values = v.cookie
 	case "form":
 		values = v.form
@@ -314,13 +340,22 @@ func setValue(destination reflect.Value, items []string, config Config) error {
 			destination.SetBytes([]byte(items[0]))
 			return nil
 		}
-		result := reflect.MakeSlice(destination.Type(), 0, len(items))
-		for _, item := range items {
-			element := reflect.New(destination.Type().Elem()).Elem()
-			if err := setValue(element, []string{item}, config); err != nil {
+		if destination.Type().Elem().Kind() == reflect.String {
+			values := reflect.ValueOf(items)
+			if values.Type() == destination.Type() {
+				destination.Set(values)
+				return nil
+			}
+			if values.Type().ConvertibleTo(destination.Type()) {
+				destination.Set(values.Convert(destination.Type()))
+				return nil
+			}
+		}
+		result := reflect.MakeSlice(destination.Type(), len(items), len(items))
+		for index, item := range items {
+			if err := setValue(result.Index(index), []string{item}, config); err != nil {
 				return err
 			}
-			result = reflect.Append(result, element)
 		}
 		destination.Set(result)
 	case reflect.Array:
