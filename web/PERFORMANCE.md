@@ -562,6 +562,13 @@ payload、响应写入器和 `ParseMultipartForm` 入口。lgobase 的已知长�
 超限请求现在不读取 body、不创建 `MaxBytesReader`、不进入 multipart 解析，保留相同的错误类型，
 因此该失败路径降为零分配。未知长度请求仍覆盖流式限制路径，避免通过优化绕过 body 上限。
 
+### 绑定场景长测汇总
+
+绑定场景使用 `-benchtime=5s -count=3` 同时运行 lgobase 和 Gin，完整总表见
+[`PRESSURE_TEST.md`](PRESSURE_TEST.md)。长测覆盖成功 JSON、嵌套 JSON、校验失败、query、
+path + query、Header/Cookie、form、空 body、非法 JSON、unknown field、类型错误、body 超限和
+multipart。除 query 绑定由 Gin 少 16 B、少 1 次分配外，主要场景已持平或由 lgobase 占优。
+
 ## P0-29 纯文本响应写入路径优化
 
 `Context.String` 在底层 Writer 支持 `io.StringWriter` 时直接写入字符串，普通 Writer 仍使用
