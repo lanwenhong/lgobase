@@ -641,3 +641,23 @@ Redirect 使用相同的 `http.Redirect`、302 状态、目标 URL 和 benchmark
 
 Redirect 已经快于 Gin，内存少约 32 B，分配少 1 次。本项没有修改生产代码，只增加了 Gin
 对照 benchmark 和文档记录。
+
+## P0-34 响应状态、Header 和 Cookie 辅助路径对照
+
+本轮使用相同的路由、请求、benchmark writer 和响应操作。Header 对照分别使用
+`Context.Header().Set` 与 Gin 的 `Context.Header`，Cookie 对照统一使用
+`Header().Add("Set-Cookie", cookie.String())`，避免把 Cookie 序列化差异误判为框架差异。
+状态路径都只提交 204 响应。
+
+以下数据来自 Go 1.27.5、Apple M2、`-benchtime=2s -count=5`。耗时受调度影响，内存和分配次数
+更稳定。
+
+| 场景 | lgobase | Gin 1.13.0 | lgobase 内存 / 分配 | Gin 内存 / 分配 |
+| --- | ---: | ---: | ---: | ---: |
+| 状态码 204 | 约 30.9–31.7 ns/op | 约 31.8–35.0 ns/op | 0 B/op，0 | 0 B/op，0 |
+| Header 写入 | 约 98.5–104.0 ns/op | 约 120.5–127.2 ns/op | 16 B/op，1 | 16 B/op，1 |
+| Cookie Header 写入 | 约 225.5–267.7 ns/op | 约 237.7–272.8 ns/op | 144 B/op，2 | 144 B/op，2 |
+
+三条路径都没有稳定的分配或内存劣势。Header 和状态码路径的耗时与 Gin 持平或更快，Cookie
+耗时区间明显重叠，当前没有足够证据支持修改生产代码。本项只增加对照 benchmark，保留标准
+`http.Header`、Cookie 序列化和响应提交语义。

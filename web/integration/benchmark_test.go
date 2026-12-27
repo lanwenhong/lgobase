@@ -461,6 +461,127 @@ func BenchmarkGinRedirectResponse(b *testing.B) {
 	}
 }
 
+func BenchmarkLgoHeaderResponse(b *testing.B) {
+	engine := web.New()
+	if err := engine.GET("/header", func(c *web.Context) {
+		c.Header().Set("X-Test", "value")
+		c.Status(http.StatusNoContent)
+	}); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/header", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinHeaderResponse(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.GET("/header", func(c *gin.Context) {
+		c.Header("X-Test", "value")
+		c.Status(http.StatusNoContent)
+	})
+	request := httptest.NewRequest(http.MethodGet, "/header", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkLgoStatusResponse(b *testing.B) {
+	engine := web.New()
+	if err := engine.GET("/status", func(c *web.Context) {
+		c.Status(http.StatusNoContent)
+	}); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/status", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinStatusResponse(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.GET("/status", func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+	request := httptest.NewRequest(http.MethodGet, "/status", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkLgoCookieResponse(b *testing.B) {
+	engine := web.New()
+	if err := engine.GET("/cookie", func(c *web.Context) {
+		c.Writer.Header().Add("Set-Cookie", benchmarkCookie.String())
+		c.Status(http.StatusNoContent)
+	}); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/cookie", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinCookieResponse(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.GET("/cookie", func(c *gin.Context) {
+		c.Writer.Header().Add("Set-Cookie", benchmarkCookie.String())
+		c.Status(http.StatusNoContent)
+	})
+	request := httptest.NewRequest(http.MethodGet, "/cookie", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
 func BenchmarkLgoRouteOnlyWriteString(b *testing.B) {
 	engine := web.New()
 	if err := engine.GET("/health", func(c *web.Context) {
@@ -1533,6 +1654,14 @@ type benchmarkResponseWriter struct {
 const benchmarkGzipBody = "compressible response compressible response compressible response compressible response compressible response compressible response compressible response compressible response compressible response compressible response "
 
 var benchmarkHTMLData = map[string]string{"Name": "alice"}
+
+var benchmarkCookie = &http.Cookie{
+	Name:     "session",
+	Value:    "abc123",
+	Path:     "/",
+	HttpOnly: true,
+	Secure:   true,
+}
 
 type stringBenchmarkResponseWriter struct {
 	header http.Header
