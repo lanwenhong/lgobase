@@ -2,13 +2,16 @@ package logger_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/lanwenhong/lgobase/logger"
+	"gorm.io/gorm"
 	dlog "gorm.io/gorm/logger"
 )
 
@@ -122,5 +125,53 @@ func TestDBLoggerTraceWithSourceUsesSlowThreshold(t *testing.T) {
 	}
 	if fields["source_db"] != "execution_test.go:123" {
 		t.Fatalf("source_db = %v", fields["source_db"])
+	}
+}
+
+func TestDBLoggerIgnoresGORMAndSQLNoRows(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+	}{
+		{name: "gorm", err: gorm.ErrRecordNotFound},
+		{name: "database_sql", err: sql.ErrNoRows},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			fileName := "db_logger_not_found.log"
+			glog := logger.Newglog(dir, fileName, "db_logger_not_found.log.err", &logger.Glogconf{
+				RotateMethod: logger.ROTATE_FILE_DAILY,
+				Stdout:       false,
+				Colorful:     false,
+				Loglevel:     logger.ERROR,
+				CtxValueKey:  "trace_id",
+			})
+			dbLogger := logger.New(glog, dlog.Config{
+				SlowThreshold:             time.Second,
+				LogLevel:                  dlog.Error,
+				IgnoreRecordNotFoundError: true,
+				Colorful:                  false,
+			})
+			traceLogger, ok := dbLogger.(interface {
+				TraceWithSource(context.Context, time.Time, func() (string, int64), error, string)
+			})
+			if !ok {
+				t.Fatal("database logger does not expose TraceWithSource")
+			}
+
+			traceLogger.TraceWithSource(context.Background(), time.Now(), func() (string, int64) {
+				return "SELECT id FROM users WHERE id = ?", 0
+			}, tt.err, "not_found_test.go:1")
+
+			data, err := os.ReadFile(filepath.Join(dir, fileName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.TrimSpace(string(data)) != "" {
+				t.Fatalf("record-not-found error should be ignored, got %q", string(data))
+			}
+		})
 	}
 }

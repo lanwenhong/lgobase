@@ -2,6 +2,7 @@ package logger
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -214,7 +215,7 @@ func (l MyDBlogger) trace(ctx context.Context, begin time.Time, fc func() (strin
 	elapsed := time.Since(begin)
 	cost := FormatDurationUS(elapsed)
 	switch {
-	case err != nil && l.LogLevel >= dlog.Error && (!errors.Is(err, dlog.ErrRecordNotFound) || !l.IgnoreRecordNotFoundError):
+	case err != nil && l.LogLevel >= dlog.Error && (!isRecordNotFoundError(err) || !l.IgnoreRecordNotFoundError):
 		sql, rows := fc()
 		slog.Default().ErrorContext(ctx, "SQLERRLOG", "sql", sql, "cost", cost, "rows", rows, "err", err, "source_db", source)
 
@@ -226,4 +227,11 @@ func (l MyDBlogger) trace(ctx context.Context, begin time.Time, fc func() (strin
 		sql, rows := fc()
 		slog.Default().InfoContext(ctx, "SQLLOG", "rows", rows, "sql", sql, "cost", cost, "source_db", source)
 	}
+}
+
+// isRecordNotFoundError keeps the logger compatible with both execution
+// stacks. GORM uses its own sentinel, while the custom ORM follows the
+// database/sql contract and returns sql.ErrNoRows.
+func isRecordNotFoundError(err error) bool {
+	return errors.Is(err, dlog.ErrRecordNotFound) || errors.Is(err, sql.ErrNoRows)
 }
