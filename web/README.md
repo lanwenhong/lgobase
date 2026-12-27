@@ -92,6 +92,30 @@ _ = v1.POST("/orders", createOrder)
 `Context.Next`、`Abort` 和 `IsAborted` 用于控制处理器链。处理器可以在 `Next` 返回后执行
 后置逻辑。
 
+### 全局和局部中间件
+
+`engine.Use` 注册全局中间件，对 Engine 中的所有路由生效。
+
+```go
+engine.Use(
+    middleware.Recovery(),
+    middleware.RequestID(),
+    middleware.TraceContext(),
+)
+```
+
+`Group` 接收的中间件只对当前路由组及其子组生效。
+
+```go
+api, _ := engine.Group("/api", authMiddleware)
+v1, _ := api.Group("/v1", auditMiddleware)
+
+_ = v1.GET("/orders", listOrders)
+```
+
+请求处理顺序是全局中间件、父级路由组中间件、子级路由组中间件和路由处理器。调用
+`Next` 后的后置逻辑按调用栈反向执行，调用 `Abort` 会阻止后续处理器。
+
 ## 绑定和校验
 
 `ShouldBind` 根据 Content-Type 选择 JSON、form 或外部参数绑定。字段来源使用 `json`、`form`、
