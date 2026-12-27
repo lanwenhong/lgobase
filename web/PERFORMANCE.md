@@ -366,3 +366,15 @@ Gin 的成功匹配路径会在一次树查找中直接返回 handler 和参数�
 | 单参数 route-only | 约 30–32 ns/op | 约 30–33 ns/op | 双方 0 B/op，0 allocs/op |
 | 静态 route-only | 约 26 ns/op | 约 27 ns/op | 双方 0 B/op，0 allocs/op |
 | 路由 + JSON | 约 1020 ns/op | 约 1010 ns/op | 双方 1450 B/op，17 allocs/op |
+
+## P0-18 JSON 标准响应写入快路径
+
+Gin 的 JSON renderer 在编码成功后直接调用 response writer。lgobase 现在对 Engine 创建的标准
+`responseWriter` 直接提交状态和 body，外部替换 `Context.Writer` 时仍使用原有通用路径。为
+保持响应生命周期安全，Content-Type 继续通过 `Header.Set` 写入，没有复用会被后续请求改写
+的 Header slice。
+
+| 场景 | 优化前 | 优化后 | Gin |
+| --- | ---: | ---: | ---: |
+| 路由 + JSON | 约 1020 ns/op | 约 950–990 ns/op | 约 950–1020 ns/op |
+| 内存 / 分配 | 1450 B/op，17 | 1450 B/op，17 | 1450 B/op，17 |

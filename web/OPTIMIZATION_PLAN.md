@@ -250,6 +250,13 @@ JSON 和中间件链基准没有回退，竞态测试和 vet 已通过。
 时回退 `MatchWithParams`，保持完整路由语义。单参数 route-only 已降到约 30–32 ns/op，
 与 Gin 的约 30–33 ns/op 持平，双方保持 0 B/op 和 0 allocs/op。
 
+### P0-18 JSON 标准响应写入快路径（已完成）
+
+参考 Gin 的 JSON renderer，标准 `responseWriter` 现在直接提交状态和 JSON body。替换过的
+`Context.Writer` 仍走通用路径，Content-Type 继续使用安全的 `Header.Set`，避免池化 Header
+slice 造成旧响应被后续请求改写。路由 + JSON 约 950–990 ns/op，已与 Gin 处于同一范围，
+双方保持 1450 B/op 和 17 allocs/op。
+
 ### P0-13 单静态路由直接比较（已完成）
 
 方法树只有一条静态路由时跳过路径 map 查找，直接比较保存的路径字符串。存在多条静态路由
