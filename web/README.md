@@ -1,5 +1,179 @@
 # lgobase Web
 
+这是 lgobase Web 的使用手册。框架基于标准库 `net/http`，对外提供 Engine、Context、路由、
+中间件、结构体绑定、校验、渲染和安全的服务器生命周期管理。
+
+## 目录
+
+- [快速开始](#快速开始)
+- [服务器生命周期](#服务器生命周期)
+- [路由和处理器](#路由和处理器)
+- [绑定和校验](#绑定和校验)
+- [响应](#响应)
+- [ORM Context](#orm-context)
+- [安全边界](#安全边界)
+- [中间件和扩展](#中间件和扩展)
+- [性能和压测](#性能和压测)
+
+## 快速开始
+
+```go
+package main
+
+import (
+    "log"
+    "net/http"
+
+    "github.com/lanwenhong/lgobase/web"
+    "github.com/lanwenhong/lgobase/web/middleware"
+    "github.com/lanwenhong/lgobase/web/server"
+)
+
+func main() {
+    engine := web.New()
+    engine.Use(middleware.RequestID(), middleware.TraceContext())
+    _ = engine.GET("/health", func(c *web.Context) {
+        _ = c.JSON(http.StatusOK, map[string]string{"status": "ok"})
+    })
+
+    httpServer, err := server.New(engine, server.DefaultConfig())
+    if err != nil {
+        log.Fatal(err)
+    }
+    if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+        log.Fatal(err)
+    }
+}
+```
+
+`web.Engine` 实现 `http.Handler`，可以直接交给标准库 `http.Server`。路由注册应在启动前
+完成，第一次处理请求后路由表冻结。
+
+## 服务器生命周期
+
+`web/server` 提供超时、请求头大小和 TLS 的安全默认值。
+
+```go
+config := server.DefaultConfig()
+config.Addr = ":8443"
+config.TLSCertFile = "/etc/app/tls/server.crt"
+config.TLSKeyFile = "/etc/app/tls/server.key"
+
+httpServer, err := server.New(engine, config)
+if err != nil {
+    return err
+}
+go func() { _ = httpServer.ListenAndServe() }()
+
+// 收到退出信号后调用
+_ = httpServer.ShutdownWithTimeout()
+```
+
+默认启用 `ReadHeaderTimeout`、`ReadTimeout`、`WriteTimeout`、`IdleTimeout` 和
+`MaxHeaderBytes`。TLS 最低版本默认为 TLS 1.2，拒绝 `InsecureSkipVerify`。
+
+## 路由和处理器
+
+支持静态路径、命名参数和末尾多段通配符。静态段优先于参数段，参数段优先于通配符。
+
+```go
+engine.GET("/orders", listOrders)
+engine.GET("/orders/:id", getOrder)
+engine.GET("/assets/*path", serveAsset)
+
+api, err := engine.Group("/api", authMiddleware)
+if err != nil {
+    log.Fatal(err)
+}
+v1, _ := api.Group("/v1")
+_ = v1.POST("/orders", createOrder)
+```
+
+`Context.Next`、`Abort` 和 `IsAborted` 用于控制处理器链。处理器可以在 `Next` 返回后执行
+后置逻辑。
+
+## 绑定和校验
+
+`ShouldBind` 根据 Content-Type 选择 JSON、form 或外部参数绑定。字段来源使用 `json`、`form`、
+`query`、`path`、`header` 和 `cookie` 标签。校验规则使用 `validate` 标签。
+
+```go
+type ListOrdersRequest struct {
+    UserID int64    `query:"user_id" validate:"required,gt=0"`
+    Page   int      `query:"page" validate:"gte=1"`
+    Tags   []string `query:"tag" validate:"min=1"`
+}
+
+engine.GET("/orders", func(c *web.Context) {
+    var input ListOrdersRequest
+    if err := c.ShouldBind(&input); err != nil {
+        _ = c.Error(http.StatusBadRequest, "invalid_request", "invalid request")
+        return
+    }
+    _ = c.JSON(http.StatusOK, input)
+})
+```
+
+JSON 请求可以使用 `ShouldBindJSON`。默认最大请求体为 1 MiB，并拒绝未知 JSON 字段。
+应用可以在启动时修改配置。
+
+```go
+config := binding.DefaultConfig()
+config.MaxBodyBytes = 2 << 20
+_ = engine.SetBindingConfig(config)
+```
+
+绑定目标必须是非空指针。类型转换失败、校验失败和请求体超限都会返回错误，业务处理器应在
+错误分支直接返回，不要继续访问数据库。
+
+## 响应
+
+```go
+_ = c.JSON(http.StatusOK, value)
+_ = c.String(http.StatusCreated, "created")
+_ = c.NoContent(http.StatusNoContent)
+_ = c.Redirect(http.StatusFound, "/orders")
+_ = c.Error(http.StatusBadRequest, "invalid_request", "invalid request")
+```
+
+Header 应在写入状态或响应体前设置。JSON 编码失败不会提交半截成功响应。HEAD、204 和 304
+响应不会写入响应体。`Context.Hijack` 只转移底层连接，WebSocket 握手和帧处理交给外部库。
+
+## ORM Context
+
+请求级数据库调用必须使用 `c.RequestContext()`，以便取消、超时、request_id 和 trace_id
+传递到 ORM。
+
+```go
+engine.Use(middleware.WithORM(db, router))
+
+engine.GET("/orders/:id", func(c *web.Context) {
+    db, ok := c.DB()
+    if !ok {
+        _ = c.Error(http.StatusInternalServerError, "db_unavailable", "database unavailable")
+        return
+    }
+    query := db.NewQuery().Table("orders").Where(orm.Eq("id", c.Param("id")))
+    var orders []Order
+    if err := db.FindContext(c.RequestContext(), query, &orders); err != nil {
+        _ = c.Error(http.StatusInternalServerError, "query_failed", "query failed")
+        return
+    }
+    _ = c.JSON(http.StatusOK, orders)
+})
+```
+
+`middleware.WithORM` 只注入已有的 `*orm.DB` 和 `*orm.Router`，不会创建或关闭连接池。
+
+## 安全边界
+
+- 外部参数不会拼接进 SQL、Shell、响应头或日志格式字符串。
+- 默认不信任 `X-Forwarded-For`、`X-Real-IP` 和其他代理头。
+- 静态文件限制在配置的根目录内，目录索引默认关闭。
+- 上传文件名会拒绝路径分隔符、控制字符和过长名称。
+- 日志默认不记录完整请求体、Cookie、Authorization 和敏感响应。
+- CSRF、CORS、限流、IP 访问控制和 gzip 都通过独立中间件启用。
+
 HTTP 请求使用 `web.Context` 传递标准 `Request.Context()`。ORM 调用应显式使用这个
 Context，以便请求取消、超时、`request_id` 和 `trace_id` 继续向数据库执行层传播。
 
@@ -137,10 +311,11 @@ engine.Use(middleware.IPAccess(middleware.IPAccessConfig{
 反向代理场景应通过 `IP` 函数显式调用 `web/server.ClientIP`，并传入受信代理网段。框架
 不会把 `X-Forwarded-For` 自动当成客户端地址。
 
-## 性能基准
+## 性能和压测
 
-lgobase 与 Gin 的可重复对比结果记录在 [`PERFORMANCE.md`](PERFORMANCE.md)。当前结果中 Gin
-仍然更快，测试命令和公平对照条件也一并记录在文档中。
+lgobase 与 Gin 的可重复对比结果记录在 [`PERFORMANCE.md`](PERFORMANCE.md)，长期合成业务压测
+和 profile 结果记录在 [`PRESSURE_TEST.md`](PRESSURE_TEST.md)。路由、JSON、绑定、中间件和错误
+响应的主要场景已经与 Gin 持平或更快。Gzip 字符串响应经过缓冲池优化后，内存分配也低于 Gin。
 
 逐项优化计划记录在 [`OPTIMIZATION_PLAN.md`](OPTIMIZATION_PLAN.md)，每次只改一个编号并重新
 运行相同 benchmark。
