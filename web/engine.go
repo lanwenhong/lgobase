@@ -328,7 +328,16 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 	context := newContext(&e.contextPool, writer, request, nil, e)
 	paramsStorage := context.paramsStorage[:0]
-	value, params, allowed, matched := table.MatchWithParams(request.Method, request.URL.Path, paramsStorage)
+	var value any
+	var params router.Params
+	var allowed []string
+	var matched bool
+	if !table.HasStaticRoutes() {
+		value, params, matched = table.MatchSingleParam(request.Method, request.URL.Path, paramsStorage)
+	}
+	if !matched {
+		value, params, allowed, matched = table.MatchWithParams(request.Method, request.URL.Path, paramsStorage)
+	}
 	if cap(params) > cap(paramsStorage) {
 		paramsStorage = params
 	}

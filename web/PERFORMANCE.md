@@ -354,3 +354,15 @@ GET、POST、PUT、PATCH、DELETE、HEAD 和 OPTIONS 的方法树指针现在同
 
 当前静态 route-only 约 26 ns/op，单参数 route-only 约 40–44 ns/op，内存和分配指标保持
 不变。测试结果受本机调度影响，长测以区间观察，不把微小波动当作稳定收益。
+
+## P0-17 单参数成功匹配专用入口
+
+Gin 的成功匹配路径会在一次树查找中直接返回 handler 和参数。lgobase 现在对参数-only 路由
+表使用 `MatchSingleParam`，直接调用预计算 matcher。失败时仍回退到 `MatchWithParams`，负责
+完整的 404、405、多参数、通配符和方法规范化语义。
+
+| 场景 | lgobase | Gin | 内存 / 分配 |
+| --- | ---: | ---: | ---: |
+| 单参数 route-only | 约 30–32 ns/op | 约 30–33 ns/op | 双方 0 B/op，0 allocs/op |
+| 静态 route-only | 约 26 ns/op | 约 27 ns/op | 双方 0 B/op，0 allocs/op |
+| 路由 + JSON | 约 1020 ns/op | 约 1010 ns/op | 双方 1450 B/op，17 allocs/op |

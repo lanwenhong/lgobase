@@ -221,6 +221,25 @@ func (t *Table) Match(method, path string) (value any, params Params, allowed []
 	return t.MatchWithParams(method, path, nil)
 }
 
+// MatchSingleParam tries the precomputed single-parameter matcher without
+// constructing the general MatchWithParams path. A false result means the
+// caller must use MatchWithParams for complete route and method semantics.
+func (t *Table) MatchSingleParam(method, path string, params Params) (value any, matched Params, ok bool) {
+	if t == nil {
+		return nil, nil, false
+	}
+	var tree *methodTree
+	if index, found := standardMethodIndex(method); found {
+		tree = t.standard[index]
+	} else {
+		tree = t.methods[method]
+	}
+	if tree == nil || !tree.hasParamFast {
+		return nil, nil, false
+	}
+	return tree.matchParamFast(path, params[:0])
+}
+
 // MatchStatic checks only the exact static route index. It avoids request path
 // parsing and parameter storage setup for the common static-route case.
 func (t *Table) MatchStatic(method, path string) (value any, ok bool) {
