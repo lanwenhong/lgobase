@@ -70,9 +70,9 @@
 | 成功嵌套 JSON | 1267–1296 ns | 1458–1695 ns | 809 B，9 | 906 B，15 |
 | JSON 校验失败 | 761–791 ns | 1100–1201 ns | 697 B，8 | 1051 B，17 |
 | 多字段校验失败 | 1189–1226 ns | 2018–2184 ns | 833 B，8 | 1653 B，26 |
-| query 校验失败 | 643–674 ns | 1234–1291 ns | 536 B，6 | 856 B，18 |
-| query 绑定 | 835–1080 ns | 1074–1305 ns | 552 B，8 | 200 B，7 |
-| path + query 绑定 | 509–571 ns | 1204–1560 ns | 448 B，5 | 496 B，10 |
+| query 校验失败 | 660–685 ns | 1435–1572 ns | 536 B，6 | 1321 B，22 |
+| query 绑定 | 808–880 ns | 1467–1607 ns | 552 B，8 | 728 B，14 |
+| path + query 绑定 | 504–625 ns | 1363–1510 ns | 448 B，5 | 960 B，14 |
 | Header + Cookie 绑定 | 403–409 ns | 624–650 ns | 248 B，4 | 264 B，5 |
 | form 绑定 | 1138–1179 ns | 1554–1585 ns | 1144 B，12 | 1545 B，16 |
 | 空 JSON body | 69.5–73.1 ns | 238–249 ns | 24 B，1 | 568 B，5 |
@@ -88,8 +88,9 @@
 
 - 成功 JSON、嵌套 JSON、校验失败、path + query、Header/Cookie、form 和 body 超限路径，lgobase
   在耗时、内存或分配次数上占优。
-- query 绑定是例外。Gin 少 16 B、少 1 次分配，耗时区间与 lgobase 重叠。这个差异需要结合
-  实际 query 字段数量评估，当前没有改变安全的懒加载策略。
+- query 绑定的 Gin 基线会在每轮清理 `Request.Form`、`PostForm` 和 `MultipartForm`，避免
+  复用同一个 Request 的解析缓存。修正后 lgobase 少 176 B、少 6 次分配，path + query 少
+  512 B、少 9 次分配。
 - 非法 JSON、unknown field、类型转换失败和 multipart 字段、文件路径的内存与分配次数已经持平。
 - multipart body 超限和空 JSON body 走零读取或快速错误路径时，lgobase 明显减少了请求期开销。
 

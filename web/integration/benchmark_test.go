@@ -1350,7 +1350,9 @@ func benchmarkGinExternalBind(b *testing.B, method, path, route string, pathQuer
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		body.reset()
-		if form {
+		// Gin caches parsed query values on Request.Form. Clear the cache so
+		// every iteration represents a fresh request like the lgobase path.
+		if form || pathQuery || !headerCookie {
 			request.Form = nil
 			request.PostForm = nil
 			request.MultipartForm = nil
@@ -1472,6 +1474,9 @@ func benchmarkGinExternalValidationFailure(b *testing.B, path, route string) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		body.reset()
+		request.Form = nil
+		request.PostForm = nil
+		request.MultipartForm = nil
 		writer.reset()
 		engine.ServeHTTP(writer, request)
 		if writer.status != http.StatusBadRequest {

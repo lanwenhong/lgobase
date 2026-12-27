@@ -510,20 +510,20 @@ field 从约 1355 B/op、15 allocs 降到 769 B/op、12 allocs，类型转换失
 复用当前请求解析出的只读 `[]string`，避免重复创建切片和逐项反射赋值。没有路径参数时，
 `Context.Bind` 也不再创建空 path map。重复 Cookie 名称仍保留全部值。
 
-以下数据来自 Go 1.27.5、Apple M2，同一 benchmark writer，`-benchtime=2s -count=3`。Gin 的
-form 基准每轮清空 `Request.Form` 和 `PostForm`，避免复用请求缓存造成失真。路径和 query 在
+以下数据来自 Go 1.27.5、Apple M2，同一 benchmark writer，`-benchtime=5s -count=3`。Gin 的
+外部绑定基准每轮清空 `Request.Form`、`PostForm` 和 `MultipartForm`，避免复用请求缓存造成失真。路径和 query 在
 Gin 中分别执行 `ShouldBind` 与 `ShouldBindUri`，对应 lgobase 一次 `ShouldBind` 同时处理两类来源。
 
 | 场景 | lgobase | Gin | lgobase 内存 / 分配 | Gin 内存 / 分配 |
 | --- | ---: | ---: | ---: | ---: |
-| query 参数 | 约 931–1024 ns | 约 1059–1078 ns | 552 B/op，8 allocs | 152 B/op，4 allocs |
-| path + query | 约 587–600 ns | 约 1216–1343 ns | 448 B/op，5 allocs | 464 B/op，6 allocs |
+| query 参数 | 约 808–880 ns | 约 1467–1607 ns | 552 B/op，8 allocs | 728 B/op，14 allocs |
+| path + query | 约 504–625 ns | 约 1363–1510 ns | 448 B/op，5 allocs | 960 B/op，14 allocs |
 | Header + Cookie | 约 483–501 ns | 约 702–723 ns | 248 B/op，4 allocs | 232 B/op，3 allocs |
 | form-urlencoded | 约 1217–1401 ns | 约 1570–1620 ns | 1144 B/op，12 allocs | 1521 B/op，14 allocs |
 
-query 绑定耗时约快 5%–13%，path + query 因为一次完成两类参数绑定而明显更快。Header/Cookie
-和 form 也已低于 Gin 耗时，分配次数分别少 1 次和 2 次。绑定来源优先级、重复 Cookie、类型
-转换和校验标签均有回归覆盖。
+query 和 path + query 长测在每轮清理 Gin 的 Request.Form 缓存后，lgobase 分别少 176 B、6 次
+分配和少 512 B、9 次分配。Header/Cookie 和 form 也已低于 Gin 耗时，绑定来源优先级、重复
+Cookie、类型转换和校验标签均有回归覆盖。
 
 ## P0-27 校验失败路径优化
 
@@ -564,10 +564,11 @@ payload、响应写入器和 `ParseMultipartForm` 入口。lgobase 的已知长�
 
 ### 绑定场景长测汇总
 
-绑定场景使用 `-benchtime=5s -count=3` 同时运行 lgobase 和 Gin，完整总表见
+绑定场景使用 `-benchtime=5s -count=3` 同时运行 lgobase 和 Gin，Gin 对照每轮清理 Request 的
+表单解析缓存，完整总表见
 [`PRESSURE_TEST.md`](PRESSURE_TEST.md)。长测覆盖成功 JSON、嵌套 JSON、校验失败、query、
 path + query、Header/Cookie、form、空 body、非法 JSON、unknown field、类型错误、body 超限和
-multipart。除 query 绑定由 Gin 少 16 B、少 1 次分配外，主要场景已持平或由 lgobase 占优。
+multipart。主要场景已持平或由 lgobase 占优。
 
 ## P0-29 纯文本响应写入路径优化
 
