@@ -596,12 +596,12 @@ Gzip 中间件的编码协商从多次 `strings.Split` 改为索引扫描，内�
 
 ### Gin Gzip 对照
 
-使用 `gin-contrib/gzip v1.2.0`，双方使用相同的响应 body、`Accept-Encoding: gzip` 请求头和
+使用 `gin-contrib/gzip v1.2.12`，双方使用相同的响应 body、`Accept-Encoding: gzip` 请求头和
 benchmark writer。Gin 插件默认池化 `gzip.Writer`，lgobase 当前版本每次请求创建新的压缩器。
 
 | 场景 | lgobase | Gin + gin-contrib/gzip | lgobase 内存 / 分配 | Gin 内存 / 分配 |
 | --- | ---: | ---: | ---: | ---: |
-| gzip 压缩响应 | 约 121–369 µs/op | 约 2.6–3.5 µs/op | 约 1.077 MB/op，19 | 约 131 B/op，6 |
+| gzip 压缩响应 | 约 116–121 µs/op | 约 2.59–2.97 µs/op | 约 1.077 MB/op，19 | 约 201–203 B/op，5 |
 
 这个差距主要来自压缩器生命周期管理，不代表 Gzip 协商解析本身。下一项应优先为 lgobase
 增加受控的 `gzip.Writer` 池，复用时调用 `Reset`，请求结束后清理并归还，随后重新运行相同对照。

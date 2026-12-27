@@ -396,7 +396,7 @@ P0-1 至 P0-4、P0-6 至 P0-30、P1-1 至 P1-6 已完成。P0-5 的 Header 直�
 
 ### P0-31 Gzip Writer 池化（待开发）
 
-Gin 对照显示，`gin-contrib/gzip v1.2.0` 通过 `sync.Pool` 复用 `gzip.Writer`，压缩响应约为
-2.6–3.5 µs、131 B、6 allocs。lgobase 当前每次创建压缩器，约为 121–369 µs、1.077 MB、
+Gin 对照显示，`gin-contrib/gzip v1.2.12` 通过 `sync.Pool` 复用 `gzip.Writer`，压缩响应约为
+2.59–2.97 µs、201–203 B、5 allocs。lgobase 当前每次创建压缩器，约为 116–121 µs、1.077 MB、
 19 allocs。下一项为 Gzip 中间件增加受控池，复用时使用 `Reset`，请求结束时关闭或重置后归还，
 同时覆盖并发、错误响应、空响应和压缩失败路径。
