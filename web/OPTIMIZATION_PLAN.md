@@ -314,6 +314,7 @@ RequestID + Trace + ORM Context 从 608 B/op、11 allocs/op 降到 560 B/op、10
 
 JSON 类型和语法错误通过类型分支归一化，只有 unknown-field 需要检查标准库错误前缀，避免调用
 `UnmarshalTypeError.Error()` 产生额外字符串分配。空的 `http.NoBody` 请求直接返回 `ErrEmptyBody`。
+截断 JSON 产生的 `io.ErrUnexpectedEOF` 也直接按哨兵判断，避免无意义的错误字符串扫描。
 
 绑定失败基准覆盖空 body、非法 JSON、unknown field、类型转换失败和 body 超限。常见失败场景的
 内存和分配已经与 Gin 持平，空 body 与已知长度超限还少于 Gin。绑定单元测试、web 测试、race 和

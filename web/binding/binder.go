@@ -118,6 +118,9 @@ func bindJSON(request *http.Request, destination any, config Config) error {
 		if err == io.EOF {
 			return ErrEmptyBody
 		}
+		if err == io.ErrUnexpectedEOF {
+			return ErrInvalidJSON
+		}
 		// Avoid materializing the formatted type and syntax errors just to
 		// inspect their text. Unknown-field errors are the one stdlib JSON
 		// error represented as an unexported errorString, so only that fallback

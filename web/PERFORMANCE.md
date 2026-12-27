@@ -483,4 +483,5 @@ unknown field 基准启用了 `EnableJsonDecoderDisallowUnknownFields`，body �
 与本轮改动前相比，非法 JSON 从约 1392 B/op、18 allocs 降到 808 B/op、15 allocs，unknown
 field 从约 1355 B/op、15 allocs 降到 769 B/op、12 allocs，类型转换失败从约 1481 B/op、
 14 allocs 降到 800 B/op、10 allocs。body 上限在已知长度时可以在 decoder 创建前拒绝，未知长度
-仍走流式限制器。绑定行为、尾随 JSON、未知长度 body 限制、race 和 vet 均有覆盖。
+仍走流式限制器。截断 JSON 现在通过 `io.ErrUnexpectedEOF` 直接分类，跳过错误字符串扫描。
+绑定行为、尾随 JSON、未知长度 body 限制、race 和 vet 均有覆盖。
