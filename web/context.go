@@ -577,6 +577,10 @@ func (c *Context) String(status int, value string) error {
 	if status == http.StatusNoContent || status == http.StatusNotModified || (c.Request != nil && c.Request.Method == http.MethodHead) {
 		return nil
 	}
+	if writer, ok := c.Writer.(io.StringWriter); ok {
+		_, err := writer.WriteString(value)
+		return err
+	}
 	_, err := c.Write([]byte(value))
 	return err
 }

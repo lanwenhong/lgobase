@@ -365,3 +365,17 @@ allocs 降到 833 B、8 allocs。校验错误 benchmark、绑定单元测试、w
 P0-1 至 P0-4、P0-6 至 P0-28、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项
 继续评估剩余中间件和响应辅助 API 的请求期分配，必须先用 profile 确认收益，再保持标准 HTTP 语义和
 请求生命周期安全。
+
+### P0-29 纯文本响应写入路径优化（已完成）
+
+`Context.String` 现在优先调用底层 `io.StringWriter`，避免在支持字符串写入的 ResponseWriter
+上先创建 `[]byte`。普通 Writer、压缩包装器和自定义 ResponseWriter 继续使用原有字节切片回退，
+并保留 Content-Type、HEAD、204、304 和响应提交状态语义。
+
+新增了底层 `WriteString` 调用测试和 Gin 对照 benchmark。标准响应记录器的回退路径没有改变，
+支持 `io.StringWriter` 的 Writer 则减少了一次 body 临时内存分配。
+
+## 当前建议顺序
+
+P0-1 至 P0-4、P0-6 至 P0-29、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项
+继续用 profile 检查 HTML、重定向和压缩响应的请求期开销，任何修改都必须保持响应提交和内容编码语义。

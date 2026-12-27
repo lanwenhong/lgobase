@@ -216,6 +216,56 @@ func TestResponseWriterPreservesStandardCapabilities(t *testing.T) {
 	}
 }
 
+type stringTrackingResponseWriter struct {
+	header       http.Header
+	status       int
+	body         strings.Builder
+	writeCalls   int
+	stringWrites int
+}
+
+func (w *stringTrackingResponseWriter) Header() http.Header {
+	if w.header == nil {
+		w.header = make(http.Header)
+	}
+	return w.header
+}
+
+func (w *stringTrackingResponseWriter) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+}
+
+func (w *stringTrackingResponseWriter) Write(body []byte) (int, error) {
+	w.writeCalls++
+	return w.body.Write(body)
+}
+
+func (w *stringTrackingResponseWriter) WriteString(body string) (int, error) {
+	w.stringWrites++
+	return w.body.WriteString(body)
+}
+
+func TestStringUsesUnderlyingStringWriter(t *testing.T) {
+	engine := web.New()
+	if err := engine.GET("/plain", func(c *web.Context) {
+		if err := c.String(http.StatusOK, "plain response"); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	writer := new(stringTrackingResponseWriter)
+	engine.ServeHTTP(writer, httptest.NewRequest(http.MethodGet, "/plain", nil))
+	if writer.status != http.StatusOK || writer.body.String() != "plain response" {
+		t.Fatalf("response = %d %q", writer.status, writer.body.String())
+	}
+	if writer.stringWrites != 1 || writer.writeCalls != 0 {
+		t.Fatalf("write calls = string:%d bytes:%d", writer.stringWrites, writer.writeCalls)
+	}
+}
+
 func TestEngineRoutesRequestsAndExposesParams(t *testing.T) {
 	engine := web.New()
 	if err := engine.GET("/users/:id", func(c *web.Context) {

@@ -561,3 +561,18 @@ payload、响应写入器和 `ParseMultipartForm` 入口。lgobase 的已知长�
 普通字段的分配次数和内存已与 Gin 持平，文件字段的分配次数和内存也处于同一水平。已知长度
 超限请求现在不读取 body、不创建 `MaxBytesReader`、不进入 multipart 解析，保留相同的错误类型，
 因此该失败路径降为零分配。未知长度请求仍覆盖流式限制路径，避免通过优化绕过 body 上限。
+
+## P0-29 纯文本响应写入路径优化
+
+`Context.String` 在底层 Writer 支持 `io.StringWriter` 时直接写入字符串，普通 Writer 仍使用
+`[]byte` 回退。测试 Writer 的 Header、状态码和 body 行为与标准 `http.ResponseWriter` 保持一致。
+
+以下是 Go 1.27.5、Apple M2、`-benchtime=2s -count=3` 的本轮结果。
+
+| 场景 | lgobase | Gin | lgobase 内存 / 分配 | Gin 内存 / 分配 |
+| --- | ---: | ---: | ---: | ---: |
+| `Context.String` + `io.StringWriter` | 约 114–127 ns/op | 约 125–126 ns/op | 16 B/op，1 | 48 B/op，1 |
+| 路由直接 `WriteString` | 约 52.7–53.1 ns/op | 约 41.8–46.2 ns/op | 双方 8 B/op，1 | 双方 8 B/op，1 |
+
+在支持字符串写入的响应器上，lgobase 的分配次数与 Gin 相同，内存少 32 B。普通 Writer、Gzip
+包装器和已提交响应路径继续使用原有安全回退，完整 web 测试覆盖了这些行为。

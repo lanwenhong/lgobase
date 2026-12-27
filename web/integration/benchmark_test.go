@@ -292,6 +292,45 @@ func BenchmarkGinParallelMiddlewareChain(b *testing.B) {
 	})
 }
 
+func BenchmarkLgoStringResponse(b *testing.B) {
+	engine := web.New()
+	if err := engine.GET("/health", func(c *web.Context) {
+		if err := c.String(http.StatusOK, "ok"); err != nil {
+			b.Fatal(err)
+		}
+	}); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	writer := newStringBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusOK {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinStringResponse(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.GET("/health", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
+	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	writer := newStringBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusOK {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
 func BenchmarkLgoRouteOnlyWriteString(b *testing.B) {
 	engine := web.New()
 	if err := engine.GET("/health", func(c *web.Context) {
@@ -1359,6 +1398,44 @@ func (r *benchmarkReadCloser) reset() { r.off = 0 }
 type benchmarkResponseWriter struct {
 	header http.Header
 	status int
+}
+
+type stringBenchmarkResponseWriter struct {
+	header http.Header
+	status int
+}
+
+func newStringBenchmarkResponseWriter() *stringBenchmarkResponseWriter {
+	return &stringBenchmarkResponseWriter{header: make(http.Header)}
+}
+
+func (w *stringBenchmarkResponseWriter) reset() {
+	for key := range w.header {
+		delete(w.header, key)
+	}
+	w.status = 0
+}
+
+func (w *stringBenchmarkResponseWriter) Header() http.Header { return w.header }
+
+func (w *stringBenchmarkResponseWriter) WriteHeader(status int) {
+	if w.status == 0 {
+		w.status = status
+	}
+}
+
+func (w *stringBenchmarkResponseWriter) Write(body []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return len(body), nil
+}
+
+func (w *stringBenchmarkResponseWriter) WriteString(body string) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return len(body), nil
 }
 
 func newBenchmarkResponseWriter() *benchmarkResponseWriter {
