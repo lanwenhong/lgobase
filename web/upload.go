@@ -3,7 +3,6 @@ package web
 import (
 	"errors"
 	"io"
-	"mime"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -30,10 +29,6 @@ func (c *Context) MultipartForm() (*multipart.Form, error) {
 	if c.multipartForm != nil {
 		return c.multipartForm, nil
 	}
-	contentType, _, err := mime.ParseMediaType(c.Request.Header.Get("Content-Type"))
-	if err != nil || contentType != "multipart/form-data" {
-		return nil, ErrNotMultipart
-	}
 	maxBodyBytes := c.ensureBindingConfig().MaxBodyBytes
 	if maxBodyBytes <= 0 {
 		maxBodyBytes = binding.DefaultMaxBodyBytes
@@ -41,10 +36,23 @@ func (c *Context) MultipartForm() (*multipart.Form, error) {
 	if c.Request.Body == nil {
 		return nil, binding.ErrEmptyBody
 	}
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)
+	// A server request with a known Content-Length has already been framed by
+	// net/http. Rejecting it before parsing avoids constructing a limiter and
+	// avoids reading a body that cannot fit the configured limit. Unknown-length
+	// requests still use MaxBytesReader so the limit is enforced while streaming.
+	if c.Request.ContentLength >= 0 {
+		if c.Request.ContentLength > maxBodyBytes {
+			return nil, binding.ErrBodyTooLarge
+		}
+	} else {
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBodyBytes)
+	}
 	if err := c.Request.ParseMultipartForm(maxBodyBytes); err != nil {
 		if c.Request.MultipartForm != nil {
 			_ = c.Request.MultipartForm.RemoveAll()
+		}
+		if errors.Is(err, http.ErrNotMultipart) {
+			return nil, ErrNotMultipart
 		}
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
@@ -53,11 +61,6 @@ func (c *Context) MultipartForm() (*multipart.Form, error) {
 		return nil, ErrInvalidUpload
 	}
 	c.multipartForm = c.Request.MultipartForm
-	c.addCleanup(func() {
-		if c.multipartForm != nil {
-			_ = c.multipartForm.RemoveAll()
-		}
-	})
 	return c.multipartForm, nil
 }
 

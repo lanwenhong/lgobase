@@ -1,8 +1,10 @@
 package integration_test
 
 import (
+	"bytes"
 	"context"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -722,6 +724,30 @@ func BenchmarkGinBindValidationQuery(b *testing.B) {
 	benchmarkGinExternalValidationFailure(b, "/search?page=0", "/search")
 }
 
+func BenchmarkLgoMultipartFields(b *testing.B) {
+	benchmarkLgoMultipart(b, false, false)
+}
+
+func BenchmarkGinMultipartFields(b *testing.B) {
+	benchmarkGinMultipart(b, false, false)
+}
+
+func BenchmarkLgoMultipartFile(b *testing.B) {
+	benchmarkLgoMultipart(b, true, false)
+}
+
+func BenchmarkGinMultipartFile(b *testing.B) {
+	benchmarkGinMultipart(b, true, false)
+}
+
+func BenchmarkLgoMultipartBodyTooLarge(b *testing.B) {
+	benchmarkLgoMultipart(b, true, true)
+}
+
+func BenchmarkGinMultipartBodyTooLarge(b *testing.B) {
+	benchmarkGinMultipart(b, true, true)
+}
+
 func BenchmarkLgoBindQuery(b *testing.B) {
 	benchmarkLgoExternalBind(b, "GET", "/search?name=alice&page=2&tag=go&tag=web", "/search", false, false, false)
 }
@@ -1162,6 +1188,126 @@ func benchmarkGinExternalValidationFailure(b *testing.B, path, route string) {
 			b.Fatalf("status = %d", writer.status)
 		}
 	}
+}
+
+func benchmarkLgoMultipart(b *testing.B, withFile, bodyLimit bool) {
+	engine := web.New()
+	if bodyLimit {
+		if err := engine.SetBindingConfig(binding.Config{MaxBodyBytes: 32, UseDefault: true}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err := engine.POST("/upload", func(c *web.Context) {
+		form, err := c.MultipartForm()
+		if err != nil {
+			c.Status(http.StatusRequestEntityTooLarge)
+			return
+		}
+		if withFile {
+			if len(form.File["attachment"]) == 0 {
+				c.Status(http.StatusBadRequest)
+				return
+			}
+		} else if len(form.Value["title"]) == 0 || form.Value["title"][0] != "invoice" {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}); err != nil {
+		b.Fatal(err)
+	}
+	payload, contentType := benchmarkMultipartPayload(withFile, bodyLimit)
+	request, body := benchmarkExternalRequest(http.MethodPost, "/upload", payload, contentType)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		body.reset()
+		request.Body = body
+		request.MultipartForm = nil
+		request.Form = nil
+		request.PostForm = nil
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		expected := http.StatusNoContent
+		if bodyLimit {
+			expected = http.StatusRequestEntityTooLarge
+		}
+		if writer.status != expected {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func benchmarkGinMultipart(b *testing.B, withFile, bodyLimit bool) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.POST("/upload", func(c *gin.Context) {
+		if bodyLimit {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32)
+		}
+		if err := c.Request.ParseMultipartForm(32); err != nil {
+			c.Status(http.StatusRequestEntityTooLarge)
+			return
+		}
+		if withFile {
+			if len(c.Request.MultipartForm.File["attachment"]) == 0 {
+				c.Status(http.StatusBadRequest)
+				return
+			}
+		} else if len(c.Request.MultipartForm.Value["title"]) == 0 || c.Request.MultipartForm.Value["title"][0] != "invoice" {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	})
+	payload, contentType := benchmarkMultipartPayload(withFile, bodyLimit)
+	request, body := benchmarkExternalRequest(http.MethodPost, "/upload", payload, contentType)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		body.reset()
+		request.Body = body
+		request.MultipartForm = nil
+		request.Form = nil
+		request.PostForm = nil
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		expected := http.StatusNoContent
+		if bodyLimit {
+			expected = http.StatusRequestEntityTooLarge
+		}
+		if writer.status != expected {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func benchmarkMultipartPayload(withFile, bodyLimit bool) ([]byte, string) {
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	if withFile {
+		fileWriter, err := writer.CreateFormFile("attachment", "invoice.txt")
+		if err != nil {
+			panic(err)
+		}
+		content := []byte("file contents")
+		if bodyLimit {
+			content = bytes.Repeat([]byte("x"), 256)
+		}
+		if _, err := fileWriter.Write(content); err != nil {
+			panic(err)
+		}
+	} else {
+		if err := writer.WriteField("title", "invoice"); err != nil {
+			panic(err)
+		}
+	}
+	if err := writer.Close(); err != nil {
+		panic(err)
+	}
+	return body.Bytes(), writer.FormDataContentType()
 }
 
 func benchmarkExternalRequest(method, path string, payload []byte, contentType string) (*http.Request, *benchmarkReadCloser) {

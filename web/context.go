@@ -106,6 +106,9 @@ func (c *Context) release(pool *sync.Pool) {
 	if len(c.cleanups) > 0 {
 		c.cleanup()
 	}
+	if c.multipartForm != nil {
+		_ = c.multipartForm.RemoveAll()
+	}
 	if c.response != nil {
 		c.response.reset()
 	}

@@ -715,6 +715,68 @@ func TestMultipartUploadRejectsUnsafeFilenameAndBodyLimit(t *testing.T) {
 	}
 }
 
+type countingReadCloser struct {
+	reader *bytes.Reader
+	reads  int
+}
+
+func (r *countingReadCloser) Read(p []byte) (int, error) {
+	r.reads++
+	return r.reader.Read(p)
+}
+
+func (r *countingReadCloser) Close() error { return nil }
+
+func TestMultipartFormRejectsKnownOversizeBeforeReadingBody(t *testing.T) {
+	engine := web.New()
+	if err := engine.SetBindingConfig(binding.Config{MaxBodyBytes: 32}); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.POST("/upload", func(c *web.Context) {
+		_, err := c.MultipartForm()
+		if !errors.Is(err, binding.ErrBodyTooLarge) {
+			t.Fatalf("body limit error = %v", err)
+		}
+		_ = c.NoContent(http.StatusRequestEntityTooLarge)
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	request := httptest.NewRequest(http.MethodPost, "/upload", nil)
+	body := &countingReadCloser{reader: bytes.NewReader([]byte("multipart body"))}
+	request.Body = body
+	request.ContentLength = 64
+	request.Header.Set("Content-Type", "multipart/form-data; boundary=unused")
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversize response = %d", recorder.Code)
+	}
+	if body.reads != 0 {
+		t.Fatalf("oversize request body was read %d times", body.reads)
+	}
+}
+
+func TestMultipartFormMapsNonMultipartError(t *testing.T) {
+	engine := web.New()
+	if err := engine.POST("/upload", func(c *web.Context) {
+		_, err := c.MultipartForm()
+		if !errors.Is(err, web.ErrNotMultipart) {
+			t.Fatalf("non-multipart error = %v", err)
+		}
+		_ = c.NoContent(http.StatusUnsupportedMediaType)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/upload", strings.NewReader("name=invoice"))
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	engine.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("non-multipart response = %d", recorder.Code)
+	}
+}
+
 func TestMultipartFormPreservesFormForBinding(t *testing.T) {
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)

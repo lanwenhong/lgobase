@@ -348,3 +348,20 @@ lgobase 的耗时已低于 Gin，query 约 931–1024 ns，path + query 约 587�
 
 JSON 两个校验错误从约 745 B、9 allocs 降到 697 B、8 allocs，多字段校验错误从 1010 B、11
 allocs 降到 833 B、8 allocs。校验错误 benchmark、绑定单元测试、web 测试、race 和 vet 已通过。
+
+### P0-28 multipart/form-data 与文件上传路径优化（已完成）
+
+`Context.MultipartForm` 现在直接使用标准库的 `ParseMultipartForm` 进行媒体类型判断，避免
+重复调用 `mime.ParseMediaType`。已知 `Content-Length` 超过 `MaxBodyBytes` 时在读取和解析前直接
+返回 `binding.ErrBodyTooLarge`。未知长度请求继续使用 `http.MaxBytesReader`，因此分块请求仍受
+到相同的总大小限制。multipart 临时文件清理从每次请求注册闭包改为 Context 回收阶段直接调用
+`RemoveAll`，保留 panic、恢复和错误返回路径上的清理保证。
+
+新增了已知长度超限不读取 body、非 multipart 错误映射和 multipart 对照 benchmark。所有上传文件
+仍必须经过文件名安全校验，目标路径仍由应用显式选择。
+
+## 当前建议顺序
+
+P0-1 至 P0-4、P0-6 至 P0-28、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项
+继续评估剩余中间件和响应辅助 API 的请求期分配，必须先用 profile 确认收益，再保持标准 HTTP 语义和
+请求生命周期安全。

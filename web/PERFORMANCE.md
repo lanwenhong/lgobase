@@ -541,3 +541,23 @@ query 绑定耗时约快 5%–13%，path + query 因为一次完成两类参数�
 
 多字段校验错误减少 2 次分配和约 177 B，单字段校验错误减少 1 次分配和约 48 B。校验错误
 内容、字段顺序、`oneof` 语义和安全错误消息均保持不变。
+
+## P0-28 multipart/form-data 与文件上传路径优化
+
+multipart 请求同时覆盖普通字段、文件字段和 body 超限。lgobase 与 Gin 使用相同的 multipart
+payload、响应写入器和 `ParseMultipartForm` 入口。lgobase 的已知长度请求在进入解析器前执行总
+大小检查，Gin 对照仍按其 benchmark 中的显式 `MaxBytesReader` 流程执行，因此 body 超限场景
+体现了框架的提前拒绝收益。
+
+以下是 Go 1.27.5、Apple M2、`-benchtime=2s -count=3` 的本轮结果。耗时受本机调度影响，内存和
+分配次数更稳定。
+
+| 场景 | lgobase | Gin | lgobase 内存 / 分配 | Gin 内存 / 分配 |
+| --- | ---: | ---: | ---: | ---: |
+| multipart 普通字段 | 约 4489–5044 ns/op | 约 4376–5027 ns/op | 7066–7068 B/op，28 | 7067–7068 B/op，28 |
+| multipart 文件字段 | 约 4250–4853 ns/op | 约 5527–11618 ns/op | 6488–6489 B/op，25 | 6490–6491 B/op，25 |
+| 已知长度 body 超限 | 约 64.9–94.2 ns/op | 约 2779–3229 ns/op | 0 B/op，0 | 4829 B/op，14 |
+
+普通字段的分配次数和内存已与 Gin 持平，文件字段的分配次数和内存也处于同一水平。已知长度
+超限请求现在不读取 body、不创建 `MaxBytesReader`、不进入 multipart 解析，保留相同的错误类型，
+因此该失败路径降为零分配。未知长度请求仍覆盖流式限制路径，避免通过优化绕过 body 上限。
