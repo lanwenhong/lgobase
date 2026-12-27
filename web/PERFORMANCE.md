@@ -615,6 +615,23 @@ benchmark writer。Gin 插件和本轮优化后的 lgobase 都使用池化 `gzip
 池化后 lgobase 的耗时已经与 Gin 处于同一范围，分配次数相同，内存差距约 150–190 B。剩余差异
 主要来自两边中间件包装器和响应状态管理，不再是 gzip 压缩器创建成本。
 
+## P0-36 Gzip 字符串响应内存收敛
+
+CPU 和内存 profile 显示，`Context.String` 经过 Gzip Writer 时会退化成临时 `[]byte`。Gin 的
+Gzip Writer 暴露了 `WriteString` 路径，lgobase 现在也提供该路径，并使用有上限的 32 KiB
+字符串缓冲池。超过上限的缓冲不会归还池，避免大响应长期占用池内存。缓冲只在同步压缩期间
+使用，不保留调用方字符串。
+
+短基准和 10 秒 × 3 次长测均使用相同 body、请求和 Gin 1.13.0 对照。
+
+| 场景 | lgobase | Gin | lgobase 内存 / 分配 | Gin 内存 / 分配 |
+| --- | ---: | ---: | ---: | ---: |
+| Gzip 字符串响应长测 | 约 2536–2593 ns/op | 约 2581–3211 ns/op | 136–141 B/op，5 | 201–202 B/op，5 |
+
+Gzip 的内存分配从池化后的约 364–393 B 降到 136–141 B，分配次数保持 5 次，耗时与 Gin
+区间重叠。Gzip Header、Vary、内容类型判断、空响应和错误响应语义保持不变。完整 web 测试、
+race 和 vet 已通过。
+
 ## P0-31 Gzip Writer 池化
 
 lgobase 增加了受控 `sync.Pool`。压缩器从池中取出后通过 `Reset` 绑定当前响应，关闭后重置到

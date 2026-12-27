@@ -17,6 +17,14 @@ var gzipWriterPool = sync.Pool{
 	},
 }
 
+const gzipStringBufferLimit = 32 << 10
+
+var gzipStringBufferPool = sync.Pool{
+	New: func() any {
+		return make([]byte, 0, 256)
+	},
+}
+
 // Gzip enables gzip compression for eligible responses when the client
 // advertises support. It keeps status and byte accounting in web.Context by
 // writing through the original response writer.
@@ -71,6 +79,32 @@ func (w *gzipResponseWriter) Write(body []byte) (int, error) {
 		return w.ResponseWriter.Write(body)
 	}
 	return w.ensureGzipWriter().Write(body)
+}
+
+// WriteString keeps Context.String on a string-aware path. gzip.Writer only
+// accepts []byte, so a small bounded scratch buffer avoids a per-response
+// conversion allocation while ensuring no caller-owned string is retained.
+func (w *gzipResponseWriter) WriteString(body string) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if !w.compress {
+		if writer, ok := w.ResponseWriter.(io.StringWriter); ok {
+			return writer.WriteString(body)
+		}
+	}
+	buffer := gzipStringBufferPool.Get().([]byte)
+	if cap(buffer) < len(body) {
+		buffer = make([]byte, len(body))
+	} else {
+		buffer = buffer[:len(body)]
+	}
+	copy(buffer, body)
+	n, err := w.Write(buffer)
+	if cap(buffer) <= gzipStringBufferLimit {
+		gzipStringBufferPool.Put(buffer[:0])
+	}
+	return n, err
 }
 
 func (w *gzipResponseWriter) Flush() {
