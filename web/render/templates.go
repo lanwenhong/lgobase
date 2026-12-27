@@ -8,7 +8,14 @@ import (
 	"errors"
 	"html/template"
 	"net/http"
+	"sync"
 )
+
+var templateBufferPool = sync.Pool{
+	New: func() any {
+		return new(bytes.Buffer)
+	},
+}
 
 var (
 	ErrNilTemplateSet   = errors.New("render: nil template set")
@@ -72,7 +79,19 @@ func (s *TemplateSet) Execute(name string, data any) ([]byte, error) {
 // Render executes a named template and writes it to a standard response
 // writer. The body is fully rendered before headers are committed.
 func (s *TemplateSet) Render(writer http.ResponseWriter, status int, name string, data any) error {
-	body, err := s.Execute(name, data)
+	if s == nil || s.templates == nil {
+		return ErrNilTemplateSet
+	}
+	if s.templates.Lookup(name) == nil {
+		return ErrTemplateNotFound
+	}
+	body := templateBufferPool.Get().(*bytes.Buffer)
+	body.Reset()
+	defer func() {
+		body.Reset()
+		templateBufferPool.Put(body)
+	}()
+	err := s.templates.ExecuteTemplate(body, name, data)
 	if err != nil {
 		return err
 	}
@@ -81,6 +100,6 @@ func (s *TemplateSet) Render(writer http.ResponseWriter, status int, name string
 	if status == http.StatusNoContent || status == http.StatusNotModified {
 		return nil
 	}
-	_, err = writer.Write(body)
+	_, err = writer.Write(body.Bytes())
 	return err
 }

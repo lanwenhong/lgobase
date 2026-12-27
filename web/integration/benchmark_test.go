@@ -3,6 +3,7 @@ package integration_test
 import (
 	"bytes"
 	"context"
+	"html/template"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"github.com/lanwenhong/lgobase/web"
 	"github.com/lanwenhong/lgobase/web/binding"
 	"github.com/lanwenhong/lgobase/web/middleware"
+	"github.com/lanwenhong/lgobase/web/render"
 )
 
 func BenchmarkRouteJSON(b *testing.B) {
@@ -361,6 +363,53 @@ func BenchmarkGinEquivalentGzipResponse(b *testing.B) {
 	engine.GET("/gzip", func(c *gin.Context) { c.String(http.StatusOK, benchmarkGzipBody) })
 	request := httptest.NewRequest(http.MethodGet, "/gzip", nil)
 	request.Header.Set("Accept-Encoding", "gzip")
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusOK {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkLgoHTMLResponse(b *testing.B) {
+	templates, err := render.New(template.Must(template.New("index.html").Parse(`<h1>{{.Name}}</h1>`)))
+	if err != nil {
+		b.Fatal(err)
+	}
+	engine := web.New()
+	if err := engine.SetTemplates(templates); err != nil {
+		b.Fatal(err)
+	}
+	if err := engine.GET("/html", func(c *web.Context) {
+		if err := c.HTML(http.StatusOK, "index.html", benchmarkHTMLData); err != nil {
+			b.Fatal(err)
+		}
+	}); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/html", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusOK {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinHTMLResponse(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.SetHTMLTemplate(template.Must(template.New("index.html").Parse(`<h1>{{.Name}}</h1>`)))
+	engine.GET("/html", func(c *gin.Context) { c.HTML(http.StatusOK, "index.html", benchmarkHTMLData) })
+	request := httptest.NewRequest(http.MethodGet, "/html", nil)
 	writer := newBenchmarkResponseWriter()
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -1443,6 +1492,8 @@ type benchmarkResponseWriter struct {
 }
 
 const benchmarkGzipBody = "compressible response compressible response compressible response compressible response compressible response compressible response compressible response compressible response compressible response compressible response "
+
+var benchmarkHTMLData = map[string]string{"Name": "alice"}
 
 type stringBenchmarkResponseWriter struct {
 	header http.Header

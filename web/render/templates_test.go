@@ -47,3 +47,17 @@ func TestTemplateSetRenderCommitsResponseAfterExecution(t *testing.T) {
 		t.Fatalf("response = %d %q", recorder.Code, recorder.Body.String())
 	}
 }
+
+func TestTemplateSetRenderDoesNotCommitTemplateErrors(t *testing.T) {
+	set, err := render.New(template.Must(template.New("index.html").Parse("hello {{.Name}}")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder := httptest.NewRecorder()
+	if err := set.Render(recorder, http.StatusCreated, "index.html", struct{}{}); err == nil {
+		t.Fatal("missing template key did not return an error")
+	}
+	if recorder.Code != http.StatusOK || recorder.Body.Len() != 0 {
+		t.Fatalf("template error committed response = %d %q", recorder.Code, recorder.Body.String())
+	}
+}

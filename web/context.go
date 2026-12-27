@@ -599,6 +599,9 @@ func (c *Context) HTML(status int, name string, value any) error {
 	if renderer == nil {
 		return ErrTemplatesNotConfigured
 	}
+	if templates, ok := renderer.(*render.TemplateSet); ok && (c.Request == nil || c.Request.Method != http.MethodHead) {
+		return templates.Render(c.Writer, status, name, value)
+	}
 	body, err := renderer.Execute(name, value)
 	if err != nil {
 		return err

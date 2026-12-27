@@ -615,3 +615,17 @@ lgobase 增加了受控 `sync.Pool`。压缩器从池中取出后通过 `Reset` 
 
 池化前每次压缩请求约分配 1.077 MB，池化后降到约 364–393 B。完整 web 测试、竞态测试、Gin
 对照 benchmark 和错误响应回归均已通过。
+
+## P0-32 HTML 模板渲染路径优化
+
+HTML 基线使用相同的 `html/template` 模板、数据、状态码和 benchmark writer。lgobase 的内置
+`TemplateSet.Render` 现在从共享 `sync.Pool` 获取 `bytes.Buffer`，模板执行出错时先归还 buffer，
+成功写入响应后再清空归还。`Context.HTML` 对内置 TemplateSet 使用该路径，自定义 Renderer
+仍保持原有接口和行为。
+
+| 场景 | 优化前 lgobase | 优化后 lgobase | Gin 1.13.0 | 优化后内存 / 分配 |
+| --- | ---: | ---: | ---: | ---: |
+| HTML 成功渲染 | 约 655–689 ns/op | 约 675–690 ns/op | 约 630–636 ns/op（基线） | 400 B、12 → 288 B、10，Gin 320 B、10 |
+
+优化后多轮结果受调度影响，耗时与 Gin 处于同一范围，分配次数少 2 次，内存少约 32 B。模板
+错误仍不会提交响应，新增了错误回归测试。

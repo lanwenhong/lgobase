@@ -404,3 +404,15 @@ Gin 对照显示，`gin-contrib/gzip v1.2.12` 通过 `sync.Pool` 复用 `gzip.Wr
 
 P0-1 至 P0-4、P0-6 至 P0-31、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项
 继续对 HTML 模板和重定向成功路径做 Gin 对照，先确认稳定热点，再决定是否修改。
+
+### P0-32 HTML 模板渲染路径优化（已完成）
+
+HTML 成功渲染使用共享 `sync.Pool` 复用 `bytes.Buffer`，模板执行错误时在响应提交前归还 buffer。
+内置 `TemplateSet` 走池化 Render 路径，自定义 Renderer 保持原有 `Execute` 接口。基准中分配从
+12 次降到 10 次，内存从 400 B 降到 288 B，Gin 对照为 10 次、320 B。模板错误、HTML 转义和
+响应提交顺序均有回归测试。
+
+## 当前建议顺序
+
+P0-1 至 P0-4、P0-6 至 P0-32、P1-1 至 P1-6 已完成。P0-5 的 Header 直接写入方案已撤回。下一项
+对重定向成功路径做 Gin 对照，重点检查标准库 URL 校验和 Header 写入的分配成本。
