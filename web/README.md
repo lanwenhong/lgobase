@@ -116,6 +116,101 @@ _ = v1.GET("/orders", listOrders)
 请求处理顺序是全局中间件、父级路由组中间件、子级路由组中间件和路由处理器。调用
 `Next` 后的后置逻辑按调用栈反向执行，调用 `Abort` 会阻止后续处理器。
 
+下面是一个可以直接运行的完整示例。全局中间件给所有路由添加 request ID，`/api` 组要求
+管理员角色，`/api/admin` 子组还会执行审计中间件。
+
+```go
+package main
+
+import (
+	"log"
+	"net/http"
+
+	"github.com/lanwenhong/lgobase/web"
+	"github.com/lanwenhong/lgobase/web/middleware"
+	webserver "github.com/lanwenhong/lgobase/web/server"
+)
+
+func requireAdmin(c *web.Context) {
+	if c.Request.Header.Get("X-Role") != "admin" {
+		c.Abort()
+		_ = c.Error(http.StatusForbidden, "forbidden", "admin role required")
+		return
+	}
+	c.Next()
+}
+
+func audit(c *web.Context) {
+	// 前置逻辑
+	c.Next()
+	// 后置逻辑会在路由处理器返回后执行
+	log.Printf("audit method=%s path=%s status=%d", c.Request.Method, c.Request.URL.Path, c.StatusCode())
+}
+
+func listOrders(c *web.Context) {
+	_ = c.JSON(http.StatusOK, map[string]any{"orders": []string{"A-1001", "A-1002"}})
+}
+
+func deleteOrder(c *web.Context) {
+	_ = c.NoContent(http.StatusNoContent)
+}
+
+func main() {
+	engine := web.New()
+
+	// 全局中间件。所有路由都会执行。
+	engine.Use(middleware.Recovery(), middleware.RequestID())
+
+	// 局部中间件。只有 /api 及其子路由会执行 requireAdmin。
+	api, err := engine.Group("/api", requireAdmin)
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if err := api.GET("/orders", listOrders); err != nil {
+		log.Fatal(err)
+	}
+
+	// 嵌套组会继承父组中间件，并追加自己的中间件。
+	admin, err := api.Group("/admin", audit)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := admin.DELETE("/orders/:id", deleteOrder); err != nil {
+		log.Fatal(err)
+	}
+
+	// 这个路由只执行全局中间件，不执行 requireAdmin 或 audit。
+	if err := engine.GET("/health", func(c *web.Context) {
+		_ = c.NoContent(http.StatusNoContent)
+	}); err != nil {
+		log.Fatal(err)
+	}
+
+	httpServer, err := webserver.New(engine, webserver.DefaultConfig())
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Fatal(httpServer.ListenAndServe())
+}
+```
+
+启动后，请求范围如下。
+
+```bash
+# 只执行 Recovery、RequestID，然后返回 204
+curl -i http://127.0.0.1:8080/health
+
+# 执行全局中间件和 requireAdmin。没有 X-Role 时返回 403
+curl -i http://127.0.0.1:8080/api/orders
+
+# 执行全局中间件、requireAdmin、audit 和 deleteOrder
+curl -i -X DELETE -H 'X-Role: admin' http://127.0.0.1:8080/api/admin/orders/A-1001
+```
+
+局部中间件在路由注册时展开到该路由的处理器链中。路由开始服务后不能再创建新组或注册新
+路由，这保证请求热路径不需要注册锁。
+
 ## 绑定和校验
 
 `ShouldBind` 根据 Content-Type 选择 JSON、form 或外部参数绑定。字段来源使用 `json`、`form`、
