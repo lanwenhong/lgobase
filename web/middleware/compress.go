@@ -97,7 +97,11 @@ func (w *gzipResponseWriter) shouldCompress(status int) bool {
 	if w.request == nil || status < 200 || status == http.StatusNoContent || status == http.StatusNotModified || w.Header().Get("Content-Encoding") != "" {
 		return false
 	}
-	contentType := strings.ToLower(strings.TrimSpace(strings.Split(w.Header().Get("Content-Type"), ";")[0]))
+	contentType := strings.TrimSpace(w.Header().Get("Content-Type"))
+	if separator := strings.IndexByte(contentType, ';'); separator >= 0 {
+		contentType = contentType[:separator]
+	}
+	contentType = strings.ToLower(contentType)
 	switch contentType {
 	case "", "text/html", "text/plain", "text/css", "application/json", "application/javascript", "application/xml", "text/xml", "image/svg+xml", "application/x-www-form-urlencoded":
 		return true
@@ -107,16 +111,41 @@ func (w *gzipResponseWriter) shouldCompress(status int) bool {
 }
 
 func acceptsGzip(value string) bool {
-	for _, item := range strings.Split(value, ",") {
-		parts := strings.Split(item, ";")
-		coding := strings.TrimSpace(strings.ToLower(parts[0]))
-		if coding != "gzip" && coding != "*" {
+	if value == "gzip" || value == "*" {
+		return true
+	}
+	for start := 0; start < len(value); {
+		end := strings.IndexByte(value[start:], ',')
+		if end < 0 {
+			end = len(value)
+		} else {
+			end += start
+		}
+		item := value[start:end]
+		separator := strings.IndexByte(item, ';')
+		coding := item
+		parameters := ""
+		if separator >= 0 {
+			coding = item[:separator]
+			parameters = item[separator+1:]
+		}
+		coding = strings.TrimSpace(coding)
+		if !strings.EqualFold(coding, "gzip") && coding != "*" {
+			if end == len(value) {
+				break
+			}
+			start = end + 1
 			continue
 		}
 		quality := 1.0
-		for _, parameter := range parts[1:] {
+		for len(parameters) > 0 {
+			parameterEnd := strings.IndexByte(parameters, ';')
+			parameter := parameters
+			if parameterEnd >= 0 {
+				parameter = parameters[:parameterEnd]
+			}
 			parameter = strings.TrimSpace(parameter)
-			if strings.HasPrefix(parameter, "q=") {
+			if len(parameter) >= 2 && parameter[0] == 'q' && parameter[1] == '=' {
 				parsed, err := strconv.ParseFloat(strings.TrimSpace(parameter[2:]), 64)
 				if err != nil || parsed < 0 {
 					quality = 0
@@ -124,6 +153,10 @@ func acceptsGzip(value string) bool {
 					quality = parsed
 				}
 			}
+			if parameterEnd < 0 {
+				break
+			}
+			parameters = parameters[parameterEnd+1:]
 		}
 		return quality > 0
 	}

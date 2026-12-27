@@ -621,6 +621,42 @@ func TestGzipSkipsUnsupportedEncodingAndContent(t *testing.T) {
 	}
 }
 
+func TestGzipAcceptEncodingVariants(t *testing.T) {
+	engine := web.New()
+	engine.Use(middleware.Gzip())
+	if err := engine.GET("/plain", func(c *web.Context) {
+		_ = c.String(http.StatusOK, "compressible")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	tests := map[string]bool{
+		"gzip":            true,
+		"GZip":            true,
+		"br, gzip;q=0.8":  true,
+		"gzip; q=0.5":     true,
+		"gzip;q=0":        false,
+		"gzip; q=invalid": false,
+		"br":              false,
+		"br, gzip;q=0, *": false,
+		"*;q=0.8":         true,
+		"gzip;level=fast": true,
+		"br, deflate":     false,
+		"gzip;q=-0.1":     false,
+		"gzip;q=NaN":      false,
+		"gzip;q=Infinity": true,
+	}
+	for accept, compressed := range tests {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodGet, "/plain", nil)
+		request.Header.Set("Accept-Encoding", accept)
+		engine.ServeHTTP(recorder, request)
+		got := recorder.Header().Get("Content-Encoding") == "gzip"
+		if got != compressed {
+			t.Fatalf("Accept-Encoding %q compressed=%v, want %v", accept, got, compressed)
+		}
+	}
+}
+
 func TestMetricsCollectorTracksConcurrentRequests(t *testing.T) {
 	metrics := middleware.NewMetrics()
 	engine := web.New()

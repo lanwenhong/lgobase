@@ -576,3 +576,20 @@ payload、响应写入器和 `ParseMultipartForm` 入口。lgobase 的已知长�
 
 在支持字符串写入的响应器上，lgobase 的分配次数与 Gin 相同，内存少 32 B。普通 Writer、Gzip
 包装器和已提交响应路径继续使用原有安全回退，完整 web 测试覆盖了这些行为。
+
+## P0-30 Gzip 协商和内容类型判断优化
+
+Gzip 中间件的编码协商从多次 `strings.Split` 改为索引扫描，内容类型从分割切片改为分号位置
+截取。gzip 的质量值、通配符和首个匹配编码的选择规则保持不变。
+
+以下数据来自 Go 1.27.5、Apple M2、`-benchtime=1s -count=1`。优化前数据使用同一版本代码中
+保存的旧解析函数复现，优化后数据来自当前实现。
+
+| 场景 | 优化前 | 优化后 | 变化 |
+| --- | ---: | ---: | ---: |
+| `Accept-Encoding: gzip` | 37.9 ns，32 B，2 allocs | 约 2.0 ns，0 B，0 allocs | 约减少 94.6% |
+| `br, gzip;q=0.8` | 98.0 ns，80 B，3 allocs | 约 49–53 ns，0 B，0 allocs | 约减少 46%–50% |
+| `br, gzip;q=0` | 90.8 ns，80 B，3 allocs | 约 44 ns，0 B，0 allocs | 约减少 51% |
+
+压缩响应本身仍由标准库 `compress/gzip` 负责，压缩级别和输出内容没有改变。新增的协商测试
+覆盖大小写、质量参数、通配符、非法质量值和不支持编码，现有 Gzip response 行为测试继续通过。
