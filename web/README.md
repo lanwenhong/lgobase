@@ -34,6 +34,9 @@ engine.GET("/orders/:id", func(c *web.Context) {
 `middleware.Logger` 只记录方法、路径、状态、响应大小、请求 ID 和耗时。查询串、Cookie、
 Authorization 和请求体不会被默认记录。
 
+性能基线见 [`PERFORMANCE.md`](PERFORMANCE.md)，长期合成业务压测和 profile 结果见
+[`PRESSURE_TEST.md`](PRESSURE_TEST.md)。
+
 ## 路由组
 
 路由组可以复用路径前缀和组级中间件，嵌套组会按父组、子组、路由处理器的顺序执行。
