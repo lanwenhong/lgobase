@@ -220,6 +220,40 @@ func TestRequestContextMetadataIsNotReusedAcrossRequests(t *testing.T) {
 	}
 }
 
+func TestTraceContextValidatesDepth(t *testing.T) {
+	cases := []struct {
+		value string
+		valid bool
+	}{
+		{value: "", valid: false},
+		{value: "0", valid: true},
+		{value: "+2", valid: true},
+		{value: "-0", valid: true},
+		{value: "64", valid: true},
+		{value: "65", valid: false},
+		{value: "-1", valid: false},
+		{value: "depth", valid: false},
+	}
+	for _, test := range cases {
+		t.Run(test.value, func(t *testing.T) {
+			engine := web.New()
+			engine.Use(middleware.TraceContext())
+			if err := engine.GET("/trace", func(c *web.Context) {
+				_, found := c.RequestContext().Value("trace_depth").(string)
+				if found != test.valid {
+					t.Fatalf("trace depth %q found=%v, want %v", test.value, found, test.valid)
+				}
+				c.NoContent(http.StatusNoContent)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			request := httptest.NewRequest(http.MethodGet, "/trace", nil)
+			request.Header.Set(middleware.TraceDepthHeader, test.value)
+			engine.ServeHTTP(httptest.NewRecorder(), request)
+		})
+	}
+}
+
 func TestWithORMInjectsExplicitRequestDependencies(t *testing.T) {
 	db := &orm.DB{}
 	router := &orm.Router{}

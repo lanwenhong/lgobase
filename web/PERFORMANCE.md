@@ -433,3 +433,17 @@ wrapper 不放回 Context 池复用，避免调用方保留请求 Context 后看
 
 Timeout 保持标准 `context.WithTimeout` 和 `Request.WithContext`，只将超时判断改为直接比较
 Context 的错误状态，没有改变父 Context 取消语义。父 Context 已取消时仍不会错误返回 504。
+
+## P0-22 中间件链错误路径优化
+
+profile 显示 `TraceContext` 在缺少 `X-Trace-Depth` 时调用 `strconv.Atoi("")`，错误对象成为
+中间件链的稳定分配来源。现在使用无分配的数字扫描，只接受 0 到 64 的值，同时保留 `+2`、
+`-0` 等原有 `strconv.Atoi` 兼容结果。
+
+| 场景 | 优化前 | 优化后 | Gin 对照 |
+| --- | ---: | ---: | ---: |
+| RequestID + Trace + ORM Context | 608 B/op，11 allocs/op | 560 B/op，10 allocs/op | 800 B/op，15 allocs/op |
+| 恢复 + RequestID + Trace + JSON | 2219 B/op，32 allocs/op | 2171 B/op，31 allocs/op | 2972 B/op，41 allocs/op |
+
+`Request.WithContext` 和 Header 写入仍保持标准实现，避免改变请求 Context 生命周期和响应 Header
+安全语义。中间件组合基准、深度值边界测试、race 和 vet 均通过。

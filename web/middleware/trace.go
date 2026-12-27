@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"context"
-	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -71,6 +70,31 @@ func validTraceValue(value string) bool {
 }
 
 func validTraceDepth(value string) bool {
-	depth, err := strconv.Atoi(value)
-	return err == nil && depth >= 0 && depth <= 64
+	if value == "" {
+		return false
+	}
+	index := 0
+	negative := false
+	switch value[0] {
+	case '+':
+		index++
+	case '-':
+		negative = true
+		index++
+	}
+	if index == len(value) {
+		return false
+	}
+	depth := 0
+	for ; index < len(value); index++ {
+		character := value[index]
+		if character < '0' || character > '9' {
+			return false
+		}
+		depth = depth*10 + int(character-'0')
+		if depth > 64 {
+			return false
+		}
+	}
+	return !negative || depth == 0
 }

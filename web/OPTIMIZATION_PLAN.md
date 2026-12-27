@@ -287,3 +287,12 @@ Timeout 保留标准 `context.WithTimeout` 语义，只将超时错误判断改�
 RequestID、Trace 和 ORM Context 组合场景为 608 B/op、11 allocs/op，Gin 对照为 800 B/op、
 15 allocs/op。Timeout 场景双方均为 592 B/op、5 allocs/op，耗时处于同一范围。完整 Web 测试、
 race 和 vet 均通过。
+
+### P0-22 中间件链错误路径优化（已完成）
+
+profile 发现 `TraceContext` 对缺省或非法 `X-Trace-Depth` 调用 `strconv.Atoi`，错误路径每次
+产生分配。改为手写数字范围校验，保留 0 到 64、带正号和 `-0` 的兼容行为。
+
+RequestID + Trace + ORM Context 从 608 B/op、11 allocs/op 降到 560 B/op、10 allocs/op。完整
+恢复、RequestID、Trace 和 JSON 链从 2219 B/op、32 allocs/op 降到 2171 B/op、31 allocs/op。
+`Request.WithContext` 和 Header 写入保持标准实现，避免改变请求生命周期和响应安全语义。
