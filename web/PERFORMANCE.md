@@ -460,3 +460,27 @@ ErrorHandler 和其他错误内容继续使用原有 JSON 编码流程。
 | 405 方法不允许 | 约 550 ns/op，200 B，8 allocs | 约 330 ns/op，56 B，4 allocs | 约 375–490 ns/op，128 B，4 allocs |
 
 错误响应 body、Content-Type、Allow Header、已提交响应和自定义错误处理均有回归测试。
+
+## P0-24 绑定失败路径优化
+
+绑定失败基准覆盖空 JSON、非法 JSON、unknown field、类型转换失败和 body 超限。lgobase 对已知
+`Content-Length` 的请求直接使用 JSON decoder，避免先复制整个 body。未知长度的请求使用受限流，
+仍然拒绝超过 `MaxBodyBytes` 的内容，并保持尾随 JSON 值校验。错误只返回安全的固定绑定错误，
+不会把用户提交的值写入错误信息。
+
+以下数据来自 Go 1.27.5、Apple M2，同一 benchmark writer，`-benchtime=1s -count=5`。Gin 的
+unknown field 基准启用了 `EnableJsonDecoderDisallowUnknownFields`，body 超限基准使用同样的
+16-byte `MaxBytesReader` 限制。处理器只写相同的 400 状态，避免把错误响应编码差异混入绑定测量。
+
+| 场景 | lgobase | Gin | lgobase 内存 / 分配 | Gin 内存 / 分配 |
+| --- | ---: | ---: | ---: | ---: |
+| 空 JSON body | 约 58–63 ns/op | 约 208–260 ns/op | 24 B/op，1 alloc | 568 B/op，5 allocs |
+| 非法 JSON | 约 493–518 ns/op | 约 464–506 ns/op | 808 B/op，15 allocs | 808 B/op，15 allocs |
+| unknown field | 约 753–861 ns/op | 约 745–817 ns/op | 769 B/op，12 allocs | 769 B/op，12 allocs |
+| 类型转换失败 | 约 586–634 ns/op | 约 554–617 ns/op | 800 B/op，10 allocs | 800 B/op，10 allocs |
+| body 超限 | 约 60–66 ns/op | 约 386–424 ns/op | 24 B/op，1 alloc | 664 B/op，7 allocs |
+
+与本轮改动前相比，非法 JSON 从约 1392 B/op、18 allocs 降到 808 B/op、15 allocs，unknown
+field 从约 1355 B/op、15 allocs 降到 769 B/op、12 allocs，类型转换失败从约 1481 B/op、
+14 allocs 降到 800 B/op、10 allocs。body 上限在已知长度时可以在 decoder 创建前拒绝，未知长度
+仍走流式限制器。绑定行为、尾随 JSON、未知长度 body 限制、race 和 vet 均有覆盖。

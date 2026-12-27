@@ -2,6 +2,7 @@ package integration_test
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -11,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/lanwenhong/lgobase/orm"
 	"github.com/lanwenhong/lgobase/web"
+	"github.com/lanwenhong/lgobase/web/binding"
 	"github.com/lanwenhong/lgobase/web/middleware"
 )
 
@@ -551,6 +553,220 @@ func BenchmarkGinMethodNotAllowed(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkLgoInvalidMethod(b *testing.B) {
+	engine := web.New()
+	if err := engine.GET("/health", func(c *web.Context) { c.Status(http.StatusNoContent) }); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	request.Method = "BAD METHOD"
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusMethodNotAllowed {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinInvalidMethod(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.NoRoute(func(c *gin.Context) {
+		c.JSON(http.StatusNotFound, web.ErrorResponse{Code: "not_found", Message: "route not found"})
+	})
+	engine.GET("/health", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	request.Method = "BAD METHOD"
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNotFound {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkLgoInvalidPath(b *testing.B) {
+	engine := web.New()
+	if err := engine.GET("/health/:id", func(c *web.Context) { c.Status(http.StatusNoContent) }); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/health//42", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNotFound {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinInvalidPath(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.NoRoute(func(c *gin.Context) {
+		c.JSON(http.StatusNotFound, web.ErrorResponse{Code: "not_found", Message: "route not found"})
+	})
+	engine.GET("/health/:id", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	request := httptest.NewRequest(http.MethodGet, "/health//42", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNotFound {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+type benchmarkBindingRequest struct {
+	Name string `json:"name"`
+	Age  int    `json:"age"`
+}
+
+func BenchmarkLgoBindEmptyJSON(b *testing.B) {
+	benchmarkLgoBindFailure(b, nil, false)
+}
+
+func BenchmarkGinBindEmptyJSON(b *testing.B) {
+	benchmarkGinBindFailure(b, nil, false)
+}
+
+func BenchmarkLgoBindInvalidJSON(b *testing.B) {
+	benchmarkLgoBindFailure(b, []byte(`{"name":`), false)
+}
+
+func BenchmarkGinBindInvalidJSON(b *testing.B) {
+	benchmarkGinBindFailure(b, []byte(`{"name":`), false)
+}
+
+func BenchmarkLgoBindUnknownField(b *testing.B) {
+	benchmarkLgoBindFailure(b, []byte(`{"name":"alice","unknown":true}`), false)
+}
+
+func BenchmarkGinBindUnknownField(b *testing.B) {
+	benchmarkGinBindFailure(b, []byte(`{"name":"alice","unknown":true}`), false)
+}
+
+func BenchmarkLgoBindTypeError(b *testing.B) {
+	benchmarkLgoBindFailure(b, []byte(`{"age":"not-a-number"}`), false)
+}
+
+func BenchmarkGinBindTypeError(b *testing.B) {
+	benchmarkGinBindFailure(b, []byte(`{"age":"not-a-number"}`), false)
+}
+
+func BenchmarkLgoBindBodyTooLarge(b *testing.B) {
+	benchmarkLgoBindFailure(b, []byte(`{"name":"this body is too large"}`), true)
+}
+
+func BenchmarkGinBindBodyTooLarge(b *testing.B) {
+	benchmarkGinBindFailure(b, []byte(`{"name":"this body is too large"}`), true)
+}
+
+func benchmarkLgoBindFailure(b *testing.B, payload []byte, bodyLimit bool) {
+	engine := web.New()
+	if bodyLimit {
+		if err := engine.SetBindingConfig(binding.Config{MaxBodyBytes: 16, UseDefault: true}); err != nil {
+			b.Fatal(err)
+		}
+	}
+	if err := engine.POST("/bind", func(c *web.Context) {
+		var input benchmarkBindingRequest
+		if err := c.ShouldBindJSON(&input); err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}); err != nil {
+		b.Fatal(err)
+	}
+	request, body := benchmarkBindingRequestWithBody(payload)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		body.reset()
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusBadRequest {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func benchmarkGinBindFailure(b *testing.B, payload []byte, bodyLimit bool) {
+	gin.SetMode(gin.ReleaseMode)
+	gin.EnableJsonDecoderDisallowUnknownFields()
+	engine := gin.New()
+	engine.POST("/bind", func(c *gin.Context) {
+		if bodyLimit {
+			c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 16)
+		}
+		var input benchmarkBindingRequest
+		if err := c.ShouldBindJSON(&input); err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	})
+	request, body := benchmarkBindingRequestWithBody(payload)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		body.reset()
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusBadRequest {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func benchmarkBindingRequestWithBody(payload []byte) (*http.Request, *benchmarkReadCloser) {
+	body := &benchmarkReadCloser{data: payload}
+	request := httptest.NewRequest(http.MethodPost, "/bind", nil)
+	request.Header.Set("Content-Type", "application/json")
+	if len(payload) == 0 {
+		request.Body = http.NoBody
+	} else {
+		request.Body = body
+	}
+	request.ContentLength = int64(len(payload))
+	return request, body
+}
+
+type benchmarkReadCloser struct {
+	data []byte
+	off  int
+}
+
+func (r *benchmarkReadCloser) Read(p []byte) (int, error) {
+	if r.off >= len(r.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, r.data[r.off:])
+	r.off += n
+	return n, nil
+}
+
+func (r *benchmarkReadCloser) Close() error { return nil }
+
+func (r *benchmarkReadCloser) reset() { r.off = 0 }
 
 type benchmarkResponseWriter struct {
 	header http.Header

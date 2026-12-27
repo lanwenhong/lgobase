@@ -84,19 +84,51 @@ func bindJSON(request *http.Request, destination any, config Config) error {
 	if request == nil || request.Body == nil {
 		return ErrEmptyBody
 	}
-	body, err := readBody(request.Body, config.MaxBodyBytes)
-	if err != nil {
-		return err
-	}
-	if len(bytes.TrimSpace(body)) == 0 {
+	if request.ContentLength == 0 && request.Body == http.NoBody {
 		return ErrEmptyBody
 	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
+	var limited *bodyLimitReader
+	var reader io.Reader = request.Body
+	// net/http has already enforced a known Content-Length for server requests.
+	// Use the body directly on that common path and reserve the counting wrapper
+	// for chunked or otherwise unknown-length readers.
+	if request.ContentLength >= 0 {
+		if request.ContentLength > config.MaxBodyBytes {
+			return ErrBodyTooLarge
+		}
+	} else {
+		limited = &bodyLimitReader{reader: request.Body, limit: config.MaxBodyBytes}
+		reader = limited
+	}
+	decoder := json.NewDecoder(reader)
 	if config.DisallowUnknownFields {
 		decoder.DisallowUnknownFields()
 	}
-	if err := decoder.Decode(destination); err != nil {
-		if strings.Contains(err.Error(), "unknown field") {
+	err := decoder.Decode(destination)
+	// Drain the request before classifying the decode result. This preserves the
+	// body-size check precedence of the buffered implementation, including when
+	// malformed input is followed by an oversized payload.
+	if limited != nil {
+		limited.drain()
+		if limited.exceeded {
+			return ErrBodyTooLarge
+		}
+	}
+	if err != nil {
+		if err == io.EOF {
+			return ErrEmptyBody
+		}
+		// Avoid materializing the formatted type and syntax errors just to
+		// inspect their text. Unknown-field errors are the one stdlib JSON
+		// error represented as an unexported errorString, so only that fallback
+		// needs a prefix check.
+		switch err.(type) {
+		case *json.UnmarshalTypeError, *json.SyntaxError,
+			*json.InvalidUnmarshalError, *json.UnsupportedTypeError,
+			*json.UnsupportedValueError:
+			return ErrInvalidJSON
+		}
+		if strings.HasPrefix(err.Error(), "json: unknown field ") {
 			return ErrUnknownField
 		}
 		return ErrInvalidJSON
@@ -317,6 +349,43 @@ func readBody(reader io.Reader, maxBytes int64) ([]byte, error) {
 		return nil, ErrBodyTooLarge
 	}
 	return body, nil
+}
+
+// bodyLimitReader bounds a streaming JSON decode without allocating a second
+// copy of the request body. It reads at most limit+1 bytes so callers can
+// distinguish an exactly-at-limit body from an oversized one.
+type bodyLimitReader struct {
+	reader   io.Reader
+	limit    int64
+	read     int64
+	exceeded bool
+}
+
+func (r *bodyLimitReader) Read(p []byte) (int, error) {
+	remaining := r.limit + 1 - r.read
+	if remaining <= 0 {
+		r.exceeded = true
+		return 0, io.EOF
+	}
+	if int64(len(p)) > remaining {
+		p = p[:remaining]
+	}
+	n, err := r.reader.Read(p)
+	r.read += int64(n)
+	if r.read > r.limit {
+		r.exceeded = true
+	}
+	return n, err
+}
+
+func (r *bodyLimitReader) drain() {
+	var scratch [512]byte
+	for !r.exceeded {
+		n, err := r.Read(scratch[:])
+		if n == 0 || err != nil {
+			return
+		}
+	}
 }
 
 func formValues(request *http.Request, config Config) (url.Values, error) {

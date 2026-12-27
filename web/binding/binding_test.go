@@ -126,6 +126,26 @@ func TestBindFormMultipartAndBodyLimit(t *testing.T) {
 	if err := binding.Bind(req, nil, &destination, binding.Config{MaxBodyBytes: 8}); !errors.Is(err, binding.ErrBodyTooLarge) {
 		t.Fatalf("body limit error = %v", err)
 	}
+
+	// Chunked or otherwise unknown-length requests use the streaming limiter.
+	req = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(strings.Repeat("x", 32)))
+	req.ContentLength = -1
+	req.Header.Set("Content-Type", "application/json")
+	if err := binding.Bind(req, nil, &destination, binding.Config{MaxBodyBytes: 8}); !errors.Is(err, binding.ErrBodyTooLarge) {
+		t.Fatalf("unknown-length body limit error = %v", err)
+	}
+}
+
+func TestBindJSONRejectsTrailingValueWithUnknownLength(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"name":"alice"}{"name":"bob"}`))
+	req.ContentLength = -1
+	req.Header.Set("Content-Type", "application/json")
+	var destination struct {
+		Name string `json:"name"`
+	}
+	if err := binding.BindJSON(req, &destination, binding.DefaultConfig()); !errors.Is(err, binding.ErrInvalidJSON) {
+		t.Fatalf("trailing JSON error = %v", err)
+	}
 }
 
 func TestBindErrorsDoNotEchoSubmittedValues(t *testing.T) {

@@ -305,3 +305,16 @@ profile 发现 `TraceContext` 对缺省或非法 `X-Trace-Depth` 调用 `strconv
 RequestID + Trace + ORM Context 从 608 B/op、11 allocs/op 降到 560 B/op、10 allocs/op。完整
 恢复、RequestID、Trace 和 JSON 链从 2219 B/op、32 allocs/op 降到 2171 B/op、31 allocs/op。
 `Request.WithContext` 和 Header 写入保持标准实现，避免改变请求生命周期和响应安全语义。
+
+### P0-24 绑定失败路径优化（已完成）
+
+绑定 JSON 时，已知 `Content-Length` 的请求现在直接交给 decoder，避免先执行整段 body 的复制。
+未知长度的请求使用 `bodyLimitReader` 流式限制到 `MaxBodyBytes + 1`，在解码后排空输入并判断是否
+超限。尾随 JSON 值仍会被拒绝，body 超限优先于 JSON 语法错误，保持原有安全语义。
+
+JSON 类型和语法错误通过类型分支归一化，只有 unknown-field 需要检查标准库错误前缀，避免调用
+`UnmarshalTypeError.Error()` 产生额外字符串分配。空的 `http.NoBody` 请求直接返回 `ErrEmptyBody`。
+
+绑定失败基准覆盖空 body、非法 JSON、unknown field、类型转换失败和 body 超限。常见失败场景的
+内存和分配已经与 Gin 持平，空 body 与已知长度超限还少于 Gin。绑定单元测试、web 测试、race 和
+vet 已通过。
