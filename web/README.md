@@ -324,6 +324,45 @@ engine.GET("/orders/:id", func(c *web.Context) {
 `middleware.WithORM` 只注入已有的 `*orm.DB` 和 `*orm.Router`，不会创建或关闭连接池。
 读写路由仍由 ORM Router 决定，HTTP 层只负责传递请求 Context。
 
+### ORM 中间件的参数和注册方式
+
+这三个函数本身都返回一个 `web.HandlerFunc`。它们的参数是固定的，变长参数属于
+`engine.Use`。
+
+```go
+// 单库模式，只注入一个数据库
+engine.Use(middleware.WithDB(db))
+
+// 只注入读写 Router
+engine.Use(middleware.WithRouter(router))
+
+// 同时注入主库和读写 Router
+engine.Use(middleware.WithORM(primary, router))
+```
+
+`engine.Use` 可以一次注册多个中间件：
+
+```go
+engine.Use(
+	middleware.Recovery(),
+	middleware.RequestID(),
+	middleware.TraceContext(),
+	middleware.WithDB(db),
+)
+```
+
+函数签名分别是：
+
+```go
+func WithDB(db *orm.DB) web.HandlerFunc
+func WithRouter(router *orm.Router) web.HandlerFunc
+func WithORM(db *orm.DB, router *orm.Router) web.HandlerFunc
+```
+
+单库模式一般使用 `WithDB(db)`，Handler 中通过 `c.DB()` 获取数据库。读写分离模式一般使用
+`WithORM(primary, router)`，查询和写入通过 `c.Router()` 或启动阶段保存的 Router 调用。
+同一个请求中重复注册多个 `WithDB` 时，后注册的数据库会覆盖前一个数据库，通常只应注册一次。
+
 ### 带 dbpool 和读写分离的完整 main.go
 
 数据库连接池应在进程启动阶段初始化一次，位置通常是 `main` 的配置加载部分。不要在
