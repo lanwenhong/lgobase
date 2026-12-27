@@ -267,3 +267,13 @@ slice 造成旧响应被后续请求改写。路由 + JSON 约 950–990 ns/op�
 
 方法树只有一条静态路由时跳过路径 map 查找，直接比较保存的路径字符串。存在多条静态路由
 时继续使用 map。长测约 38 ns/op，保持 0 B/op 和 0 allocs/op，行为回归测试通过。
+
+### P0-20 通配符路由 Gin 风格快路径（已完成）
+
+参考 Gin `tree.go:getValue` 的 `catchAll` 分支，静态前缀加单个末尾通配符的路由在注册时
+保存前缀和参数名，请求时直接切出剩余路径并写入 Params，避免路径分段和 `strings.Join`。
+`MatchFast` 合并单参数、多参数和通配符的成功匹配入口，只进行一次方法树查找。
+
+通配符 route-only 约 34 ns/op，Gin 约 32 ns/op，双方保持 0 B/op 和 0 allocs/op。空段、查询
+符号、片段符号和 `/files` 空剩余语义均有测试，快路径失败时回退通用树匹配。`go test`、race
+和 vet 已通过。

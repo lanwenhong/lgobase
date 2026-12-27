@@ -333,10 +333,7 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 	var allowed []string
 	var matched bool
 	if !table.HasStaticRoutes() {
-		value, params, matched = table.MatchSingleParam(request.Method, request.URL.Path, paramsStorage)
-		if !matched {
-			value, params, matched = table.MatchMultiParam(request.Method, request.URL.Path, paramsStorage)
-		}
+		value, params, matched = table.MatchFast(request.Method, request.URL.Path, paramsStorage)
 	}
 	if !matched {
 		value, params, allowed, matched = table.MatchWithParams(request.Method, request.URL.Path, paramsStorage)

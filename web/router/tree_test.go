@@ -133,3 +133,58 @@ func TestTableFastMultiParamPreservesSegments(t *testing.T) {
 		}
 	}
 }
+
+func TestTableFastWildcardPreservesCatchAllSemantics(t *testing.T) {
+	table, err := router.New().Add("GET", "/files/*path", "wildcard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage := make(router.Params, 0, 1)
+	value, params, ok := table.MatchWildcard("GET", "/files/a/b.txt", storage)
+	if !ok || value != "wildcard" || len(params) != 1 || params[0].Key != "path" || params[0].Value != "a/b.txt" {
+		t.Fatalf("fast wildcard match = %#v %#v %v", value, params, ok)
+	}
+	if &params[:1][0] != &storage[:1][0] {
+		t.Fatal("fast wildcard matcher did not reuse caller storage")
+	}
+	value, params, ok = table.MatchWildcard("GET", "/files", storage[:0])
+	if !ok || value != "wildcard" || len(params) != 1 || params[0].Value != "" {
+		t.Fatalf("empty wildcard remainder = %#v %#v %v", value, params, ok)
+	}
+	for _, path := range []string{"/files/", "/files//a", "/files/a/", "/files/a//b", "/files/a?x=1", "/files/a#fragment"} {
+		if value, _, ok := table.MatchWildcard("GET", path, storage[:0]); ok || value != nil {
+			t.Fatalf("invalid fast wildcard path %q matched %#v", path, value)
+		}
+	}
+}
+
+func TestTableFastWildcardRootRoute(t *testing.T) {
+	table, err := router.New().Add("GET", "/*path", "root-wildcard")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for path, expected := range map[string]string{"/": "", "/a/b": "a/b"} {
+		value, params, ok := table.MatchWildcard("GET", path, nil)
+		if !ok || value != "root-wildcard" || len(params) != 1 || params[0].Value != expected {
+			t.Fatalf("root wildcard %q = %#v %#v %v", path, value, params, ok)
+		}
+	}
+}
+
+func TestTableMatchFastPreservesParameterPriority(t *testing.T) {
+	table, err := router.New().Add("GET", "/files/:id", "param")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if table, err = table.Add("GET", "/files/*path", "wildcard"); err != nil {
+		t.Fatal(err)
+	}
+	value, params, ok := table.MatchFast("GET", "/files/a", nil)
+	if !ok || value != "param" || len(params) != 1 || params[0].Value != "a" {
+		t.Fatalf("parameter priority = %#v %#v %v", value, params, ok)
+	}
+	value, params, ok = table.MatchFast("GET", "/files/a/b", nil)
+	if !ok || value != "wildcard" || len(params) != 1 || params[0].Value != "a/b" {
+		t.Fatalf("wildcard fallback = %#v %#v %v", value, params, ok)
+	}
+}

@@ -379,16 +379,17 @@ Gin 的 JSON renderer 在编码成功后直接调用 response writer。lgobase �
 | 路由 + JSON | 约 1020 ns/op | 约 950–990 ns/op | 约 950–1020 ns/op |
 | 内存 / 分配 | 1450 B/op，17 | 1450 B/op，17 | 1450 B/op，17 |
 
-## 最新三项复核
+## 最新四项复核
 
-本次使用 Go 1.27.5、Apple M2、相同 benchmark 写入器，每项运行 2 秒并重复 5 次，表格取
-中位数。耗时受本机调度影响，结果用于同机同口径比较。
+本次使用 Go 1.27.5、Apple M2、相同 benchmark 写入器，每项单次运行 2 秒并进行多轮重复，表格
+取中位数。耗时受本机调度影响，结果用于同机同口径比较。
 
 | 场景 | lgobase | Gin | lgobase 相对 Gin | 内存 / 分配 |
 | --- | ---: | ---: | ---: | ---: |
 | 静态 route-only | 25.12 ns/op | 26.09 ns/op | 快约 3.7% | 双方 0 B/op，0 allocs/op |
 | 单参数 route-only | 31.39 ns/op | 30.02 ns/op | 慢约 4.6% | 双方 0 B/op，0 allocs/op |
 | 路由 + JSON | 933.5 ns/op | 947.8 ns/op | 快约 1.5% | 双方 1450 B/op，17 allocs/op |
+| 通配符 route-only | 约 34.4 ns/op | 约 32.1 ns/op | 慢约 7% | 双方 0 B/op，0 allocs/op |
 
 ## P0-19 多参数路由 Gin 风格快路径
 
@@ -401,3 +402,20 @@ Gin 的 JSON renderer 在编码成功后直接调用 response writer。lgobase �
 | 多参数 route-only | 约 190 ns/op | 约 58 ns/op | 约 72 ns/op | 三者 0 B/op，0 allocs/op |
 
 参数顺序、静态段优先级、空段、查询符号和片段符号校验均有回归测试。
+
+## P0-20 通配符路由 Gin 风格快路径
+
+参考 Gin `tree.go:getValue` 的 `catchAll` 分支，注册时为单个通配符且前缀全为静态段的路由
+保存静态前缀、参数名和值。请求命中时直接切出剩余路径写入 Params，不再执行路径分段和
+`strings.Join`。`MatchFast` 将单参数、多参数和通配符入口合并为一次方法树查找，减少成功
+请求的重复索引。
+
+通配符仍拒绝空路径段、查询符号和片段符号，并保留 `/files` 的空剩余匹配。通配符形状冲突
+或快路径失败时回退完整树匹配，静态段、路径参数和通配符优先级没有改变。
+
+| 场景 | lgobase | Gin | 内存 / 分配 |
+| --- | ---: | ---: | ---: |
+| 通配符 route-only `/files/*path` | 约 34.4 ns/op | 约 32.1 ns/op | 双方 0 B/op，0 allocs/op |
+
+本轮完成 `go test ./web/...`、`go test -race ./web/...` 和 `go vet ./web/...`。基准受本机调度
+影响，当前差距约 2 ns，继续以多轮中位数判断后续优化收益。

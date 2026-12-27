@@ -43,15 +43,17 @@ type Route struct {
 }
 
 type methodTree struct {
-	root         *node
-	exact        map[string]any
-	exactPath    string
-	exactValue   any
-	exactSingle  bool
-	paramFast    paramFastRoute
-	hasParamFast bool
-	multiFast    multiParamFastRoute
-	hasMultiFast bool
+	root            *node
+	exact           map[string]any
+	exactPath       string
+	exactValue      any
+	exactSingle     bool
+	paramFast       paramFastRoute
+	hasParamFast    bool
+	multiFast       multiParamFastRoute
+	hasMultiFast    bool
+	wildcardFast    wildcardFastRoute
+	hasWildcardFast bool
 }
 
 type paramFastRoute struct {
@@ -70,6 +72,15 @@ type multiParamPart struct {
 	static string
 	key    string
 	param  bool
+}
+
+// wildcardFastRoute is the common catch-all shape used by static file and
+// asset routes. The prefix is checked once and the remainder is captured as a
+// string slice, matching the catchAll branch in Gin's radix tree matcher.
+type wildcardFastRoute struct {
+	prefix string
+	key    string
+	value  any
 }
 
 type node struct {
@@ -236,6 +247,38 @@ func (t *Table) Add(method, path string, value any) (*Table, error) {
 			tree.hasMultiFast = true
 		}
 	}
+	if hasWildcard && len(parts) > 0 && parts[len(parts)-1].kind == segmentWildcard {
+		allStaticPrefix := true
+		for _, part := range parts[:len(parts)-1] {
+			if part.kind != segmentStatic {
+				allStaticPrefix = false
+				break
+			}
+		}
+		if allStaticPrefix {
+			prefix := "/"
+			if len(parts) > 1 {
+				staticParts := make([]string, len(parts)-1)
+				for index, part := range parts[:len(parts)-1] {
+					staticParts[index] = part.value
+				}
+				prefix += strings.Join(staticParts, "/")
+			}
+			candidate := wildcardFastRoute{
+				prefix: prefix,
+				key:    parts[len(parts)-1].value,
+				value:  value,
+			}
+			if tree.hasWildcardFast {
+				if tree.wildcardFast.prefix != candidate.prefix || tree.wildcardFast.key != candidate.key {
+					tree.hasWildcardFast = false
+				}
+			} else if tree.wildcardFast.prefix == "" {
+				tree.wildcardFast = candidate
+				tree.hasWildcardFast = true
+			}
+		}
+	}
 	next.routes = append(next.routes, Route{Method: method, Path: path})
 	return next, nil
 }
@@ -301,6 +344,60 @@ func (t *Table) MatchMultiParam(method, path string, params Params) (value any, 
 		return nil, nil, false
 	}
 	return tree.matchMultiParamFast(path, params[:0])
+}
+
+// MatchFast tries the specialized matchers with one method-tree lookup. The
+// order mirrors the general tree matcher: single parameters, multiple
+// parameters, then catch-all routes. A false result means the caller must use
+// MatchWithParams for complete route and method semantics.
+func (t *Table) MatchFast(method, path string, params Params) (value any, matched Params, ok bool) {
+	if t == nil {
+		return nil, nil, false
+	}
+	var tree *methodTree
+	if index, found := standardMethodIndex(method); found {
+		tree = t.standard[index]
+	} else {
+		tree = t.methods[method]
+	}
+	if tree == nil {
+		return nil, nil, false
+	}
+	params = params[:0]
+	if tree.hasParamFast {
+		if value, matched, found := tree.matchParamFast(path, params); found {
+			return value, matched, true
+		}
+	}
+	if tree.hasMultiFast {
+		if value, matched, found := tree.matchMultiParamFast(path, params); found {
+			return value, matched, true
+		}
+	}
+	if tree.hasWildcardFast {
+		if value, matched, found := tree.matchWildcardFast(path, params); found {
+			return value, matched, true
+		}
+	}
+	return nil, nil, false
+}
+
+// MatchWildcard tries the precomputed catch-all matcher. A false result means
+// the caller must use MatchWithParams for complete route and method semantics.
+func (t *Table) MatchWildcard(method, path string, params Params) (value any, matched Params, ok bool) {
+	if t == nil {
+		return nil, nil, false
+	}
+	var tree *methodTree
+	if index, found := standardMethodIndex(method); found {
+		tree = t.standard[index]
+	} else {
+		tree = t.methods[method]
+	}
+	if tree == nil || !tree.hasWildcardFast {
+		return nil, nil, false
+	}
+	return tree.matchWildcardFast(path, params[:0])
 }
 
 // MatchStatic checks only the exact static route index. It avoids request path
@@ -466,6 +563,50 @@ func (t *methodTree) matchMultiParamFast(path string, params Params) (any, Param
 	return t.multiFast.value, params, true
 }
 
+func (t *methodTree) matchWildcardFast(path string, params Params) (any, Params, bool) {
+	route := t.wildcardFast
+	if path == "" || path[0] != '/' {
+		return nil, nil, false
+	}
+	var remainder string
+	if route.prefix == "/" {
+		if path == "/" {
+			remainder = ""
+		} else {
+			remainder = path[1:]
+		}
+	} else {
+		if len(path) < len(route.prefix) || path[:len(route.prefix)] != route.prefix {
+			return nil, nil, false
+		}
+		switch {
+		case len(path) == len(route.prefix):
+			remainder = ""
+		case path[len(route.prefix)] == '/':
+			remainder = path[len(route.prefix)+1:]
+			if remainder == "" {
+				return nil, nil, false
+			}
+		default:
+			return nil, nil, false
+		}
+	}
+	// parseRequestPath rejects empty segments. Preserve that behavior while
+	// allowing slashes inside the catch-all value itself. Check delimiters in
+	// this same pass so valid requests do not scan the remainder twice.
+	for index := 0; index < len(remainder); index++ {
+		switch remainder[index] {
+		case '?', '#':
+			return nil, nil, false
+		case '/':
+			if index == 0 || index == len(remainder)-1 || remainder[index-1] == '/' {
+				return nil, nil, false
+			}
+		}
+	}
+	return route.value, append(params, Param{Key: route.key, Value: remainder}), true
+}
+
 func sameMultiParamShape(left, right []multiParamPart) bool {
 	if len(left) != len(right) {
 		return false
@@ -537,14 +678,16 @@ func cloneTable(source *Table) *Table {
 	result.routes = append(result.routes, source.routes...)
 	for method, tree := range source.methods {
 		cloned := &methodTree{
-			root:         cloneNode(tree.root),
-			exactPath:    tree.exactPath,
-			exactValue:   tree.exactValue,
-			exactSingle:  tree.exactSingle,
-			paramFast:    tree.paramFast,
-			hasParamFast: tree.hasParamFast,
-			multiFast:    tree.multiFast,
-			hasMultiFast: tree.hasMultiFast,
+			root:            cloneNode(tree.root),
+			exactPath:       tree.exactPath,
+			exactValue:      tree.exactValue,
+			exactSingle:     tree.exactSingle,
+			paramFast:       tree.paramFast,
+			hasParamFast:    tree.hasParamFast,
+			multiFast:       tree.multiFast,
+			hasMultiFast:    tree.hasMultiFast,
+			wildcardFast:    tree.wildcardFast,
+			hasWildcardFast: tree.hasWildcardFast,
 		}
 		if len(tree.exact) > 0 {
 			cloned.exact = make(map[string]any, len(tree.exact))
