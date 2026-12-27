@@ -71,10 +71,6 @@ func newContext(pool *sync.Pool, writer http.ResponseWriter, request *http.Reque
 	}
 	wrapped := &context.responseMem
 	wrapped.ResponseWriter = writer
-	wrapped.status = 0
-	wrapped.wroteHeader = false
-	wrapped.bytes = 0
-	wrapped.capabilitiesLoaded = false
 
 	context.Request = request
 	context.Writer = wrapped
@@ -106,7 +102,9 @@ func (c *Context) release(pool *sync.Pool) {
 	if c == nil {
 		return
 	}
-	c.cleanup()
+	if len(c.cleanups) > 0 {
+		c.cleanup()
+	}
 	if c.response != nil {
 		c.response.reset()
 	}
@@ -603,12 +601,14 @@ func (w *responseWriter) reset() {
 	w.status = 0
 	w.wroteHeader = false
 	w.bytes = 0
-	w.stringWriter = nil
-	w.readerFrom = nil
-	w.flusher = nil
-	w.hijacker = nil
-	w.pusher = nil
-	w.capabilitiesLoaded = false
+	if w.capabilitiesLoaded {
+		w.stringWriter = nil
+		w.readerFrom = nil
+		w.flusher = nil
+		w.hijacker = nil
+		w.pusher = nil
+		w.capabilitiesLoaded = false
+	}
 }
 
 func (w *responseWriter) loadCapabilities() {
