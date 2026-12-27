@@ -20,6 +20,7 @@ type fieldMeta struct {
 type validationRule struct {
 	name     string
 	argument string
+	options  []string
 }
 
 type structMeta struct {
@@ -105,7 +106,11 @@ func compileValidationRules(tag string) []validationRule {
 		if name == "" || name == "-" {
 			continue
 		}
-		rules = append(rules, validationRule{name: name, argument: argument})
+		rule := validationRule{name: name, argument: argument}
+		if name == "oneof" {
+			rule.options = strings.Fields(argument)
+		}
+		rules = append(rules, rule)
 	}
 	if len(rules) == 0 {
 		return nil

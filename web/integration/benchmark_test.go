@@ -686,6 +686,42 @@ type benchmarkFormRequest struct {
 	Count int    `form:"count" validate:"gte=1" binding:"gte=1"`
 }
 
+type benchmarkValidationRequest struct {
+	Name string `json:"name" validate:"required" binding:"required"`
+	Age  int    `json:"age" validate:"gte=18" binding:"gte=18"`
+}
+
+type benchmarkValidationManyRequest struct {
+	Name  string `json:"name" validate:"required" binding:"required"`
+	Age   int    `json:"age" validate:"gte=18" binding:"gte=18"`
+	Role  string `json:"role" validate:"oneof=admin user" binding:"oneof=admin user"`
+	Items []int  `json:"items" validate:"min=1" binding:"min=1"`
+}
+
+func BenchmarkLgoBindValidationJSON(b *testing.B) {
+	benchmarkLgoValidationFailure(b, []byte(`{"name":"","age":10}`), false)
+}
+
+func BenchmarkGinBindValidationJSON(b *testing.B) {
+	benchmarkGinValidationFailure(b, []byte(`{"name":"","age":10}`), false)
+}
+
+func BenchmarkLgoBindValidationManyJSON(b *testing.B) {
+	benchmarkLgoValidationFailure(b, []byte(`{"name":"","age":10,"role":"guest","items":[]}`), true)
+}
+
+func BenchmarkGinBindValidationManyJSON(b *testing.B) {
+	benchmarkGinValidationFailure(b, []byte(`{"name":"","age":10,"role":"guest","items":[]}`), true)
+}
+
+func BenchmarkLgoBindValidationQuery(b *testing.B) {
+	benchmarkLgoExternalValidationFailure(b, "/search?page=0", "/search")
+}
+
+func BenchmarkGinBindValidationQuery(b *testing.B) {
+	benchmarkGinExternalValidationFailure(b, "/search?page=0", "/search")
+}
+
 func BenchmarkLgoBindQuery(b *testing.B) {
 	benchmarkLgoExternalBind(b, "GET", "/search?name=alice&page=2&tag=go&tag=web", "/search", false, false, false)
 }
@@ -1006,6 +1042,123 @@ func benchmarkGinExternalBind(b *testing.B, method, path, route string, pathQuer
 		writer.reset()
 		engine.ServeHTTP(writer, request)
 		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func benchmarkLgoValidationFailure(b *testing.B, payload []byte, many bool) {
+	engine := web.New()
+	if err := engine.POST("/validate", func(c *web.Context) {
+		var err error
+		if many {
+			var input benchmarkValidationManyRequest
+			err = c.ShouldBindJSON(&input)
+		} else {
+			var input benchmarkValidationRequest
+			err = c.ShouldBindJSON(&input)
+		}
+		if err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	}); err != nil {
+		b.Fatal(err)
+	}
+	request, body := benchmarkExternalRequest(http.MethodPost, "/validate", payload, "application/json")
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		body.reset()
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusBadRequest {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func benchmarkGinValidationFailure(b *testing.B, payload []byte, many bool) {
+	gin.SetMode(gin.ReleaseMode)
+	gin.EnableJsonDecoderDisallowUnknownFields()
+	engine := gin.New()
+	engine.POST("/validate", func(c *gin.Context) {
+		var err error
+		if many {
+			var input benchmarkValidationManyRequest
+			err = c.ShouldBindJSON(&input)
+		} else {
+			var input benchmarkValidationRequest
+			err = c.ShouldBindJSON(&input)
+		}
+		if err != nil {
+			c.Status(http.StatusBadRequest)
+			return
+		}
+		c.Status(http.StatusNoContent)
+	})
+	request, body := benchmarkExternalRequest(http.MethodPost, "/validate", payload, "application/json")
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		body.reset()
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusBadRequest {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func benchmarkLgoExternalValidationFailure(b *testing.B, path, route string) {
+	engine := web.New()
+	if err := engine.GET(route, func(c *web.Context) {
+		var input benchmarkQueryRequest
+		if err := c.ShouldBind(&input); err == nil {
+			c.Status(http.StatusNoContent)
+			return
+		}
+		c.Status(http.StatusBadRequest)
+	}); err != nil {
+		b.Fatal(err)
+	}
+	request, body := benchmarkExternalRequest(http.MethodGet, path, nil, "")
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		body.reset()
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusBadRequest {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func benchmarkGinExternalValidationFailure(b *testing.B, path, route string) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.GET(route, func(c *gin.Context) {
+		var input benchmarkQueryRequest
+		if err := c.ShouldBind(&input); err == nil {
+			c.Status(http.StatusNoContent)
+			return
+		}
+		c.Status(http.StatusBadRequest)
+	})
+	request, body := benchmarkExternalRequest(http.MethodGet, path, nil, "")
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		body.reset()
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusBadRequest {
 			b.Fatalf("status = %d", writer.status)
 		}
 	}

@@ -26,6 +26,13 @@ func (e FieldError) Error() string {
 // Errors is a collection of safe field errors.
 type Errors []FieldError
 
+func newFieldErrors(fieldCount int) Errors {
+	if fieldCount == 3 {
+		fieldCount = 1
+	}
+	return make(Errors, 0, fieldCount)
+}
+
 func (e Errors) Error() string {
 	parts := make([]string, 0, len(e))
 	for _, fieldError := range e {

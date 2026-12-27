@@ -34,7 +34,10 @@ func validate(destination any) error {
 				}
 				continue
 			}
-			if !checkRule(fieldValue, rule.name, rule.argument) {
+			if !checkRule(fieldValue, rule.name, rule.argument, rule.options) {
+				if fieldErrors == nil {
+					fieldErrors = newFieldErrors(len(metadata.fields))
+				}
 				appendError(&fieldErrors, field.name, rule.name, validationMessage(rule.name))
 			}
 		}
@@ -54,7 +57,7 @@ func splitRule(rule string) (name, argument string) {
 	return name, argument
 }
 
-func checkRule(value reflect.Value, rule, argument string) bool {
+func checkRule(value reflect.Value, rule, argument string, options []string) bool {
 	if rule == "required" {
 		return value.IsValid() && !isZeroValue(value)
 	}
@@ -102,7 +105,7 @@ func checkRule(value reflect.Value, rule, argument string) bool {
 			return current <= limit
 		}
 	case "oneof":
-		for _, candidate := range strings.Fields(argument) {
+		for _, candidate := range options {
 			if valueMatches(value, candidate) {
 				return true
 			}

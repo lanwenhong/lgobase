@@ -339,3 +339,12 @@ vet 已通过。
 query、path + query、Header + Cookie 和 form-urlencoded 基准均已加入 integration benchmark。
 lgobase 的耗时已低于 Gin，query 约 931–1024 ns，path + query 约 587–600 ns，Header/Cookie
 约 483–501 ns，form 约 1217–1401 ns。绑定单元测试、web 测试、race 和 vet 已通过。
+
+### P0-27 校验失败路径优化（已完成）
+
+校验失败时延迟创建 `Errors`，首次失败按字段数量预留容量，减少多字段失败的切片扩容。`oneof`
+候选值在 metadata 构建阶段编译，避免请求内重复执行 `strings.Fields`。成功校验路径不增加错误
+切片分配。
+
+JSON 两个校验错误从约 745 B、9 allocs 降到 697 B、8 allocs，多字段校验错误从 1010 B、11
+allocs 降到 833 B、8 allocs。校验错误 benchmark、绑定单元测试、web 测试、race 和 vet 已通过。

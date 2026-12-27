@@ -221,6 +221,9 @@ func bindValuesWithMode(destination any, values sourceValues, config Config, jso
 			continue
 		}
 		if err := setValue(destinationField, items, config); err != nil {
+			if fieldErrors == nil {
+				fieldErrors = newFieldErrors(len(metadata.fields))
+			}
 			appendError(&fieldErrors, field.name, "type", "invalid field value")
 		}
 	}

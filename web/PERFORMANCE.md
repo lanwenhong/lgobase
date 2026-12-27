@@ -524,3 +524,20 @@ Gin 中分别执行 `ShouldBind` 与 `ShouldBindUri`，对应 lgobase 一次 `Sh
 query 绑定耗时约快 5%–13%，path + query 因为一次完成两类参数绑定而明显更快。Header/Cookie
 和 form 也已低于 Gin 耗时，分配次数分别少 1 次和 2 次。绑定来源优先级、重复 Cookie、类型
 转换和校验标签均有回归覆盖。
+
+## P0-27 校验失败路径优化
+
+校验失败时，`Errors` 现在只在首次失败时创建，并按场景预留合理容量，避免多字段失败时反复
+扩容。`oneof` 的候选值在 metadata 构建阶段预编译，不再在每个请求中执行 `strings.Fields`。
+成功校验路径不创建错误切片。
+
+以下数据来自 Go 1.27.5、Apple M2，同一 benchmark writer，`-benchtime=1s -count=3`。
+
+| 场景 | 优化前 lgobase | 优化后 lgobase | Gin | 优化后内存 / 分配 |
+| --- | ---: | ---: | ---: | ---: |
+| JSON 两个校验错误 | 约 619–705 ns，745 B，9 allocs | 约 595–628 ns | 约 762–1303 ns | 697 B，8 allocs |
+| JSON 多字段校验错误 | 约 948–1055 ns，1010 B，11 allocs | 约 863–905 ns | 约 1250–1375 ns | 833 B，8 allocs |
+| query 校验错误 | 约 510–532 ns，536 B，6 allocs | 约 540–640 ns | 约 986–1019 ns | 584 B，6 allocs |
+
+多字段校验错误减少 2 次分配和约 177 B，单字段校验错误减少 1 次分配和约 48 B。校验错误
+内容、字段顺序、`oneof` 语义和安全错误消息均保持不变。
