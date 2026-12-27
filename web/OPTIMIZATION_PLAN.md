@@ -250,6 +250,12 @@ JSON 和中间件链基准没有回退，竞态测试和 vet 已通过。
 时回退 `MatchWithParams`，保持完整路由语义。单参数 route-only 已降到约 30–32 ns/op，
 与 Gin 的约 30–33 ns/op 持平，双方保持 0 B/op 和 0 allocs/op。
 
+### P0-19 多参数路由 Gin 风格快路径（已完成）
+
+参考 Gin `tree.go:getValue`，多参数路由注册时保存静态段和参数名，请求时单次扫描路径并
+直接写入调用方 Params 存储。多参数 route-only 从约 190 ns/op 降到约 58 ns/op，Gin 约
+72 ns/op，双方保持 0 B/op 和 0 allocs/op。冲突形状、通配符和非法路径回退到通用匹配逻辑。
+
 ### P0-18 JSON 标准响应写入快路径（已完成）
 
 参考 Gin 的 JSON renderer，标准 `responseWriter` 现在直接提交状态和 JSON body。替换过的

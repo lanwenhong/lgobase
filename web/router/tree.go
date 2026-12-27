@@ -50,6 +50,8 @@ type methodTree struct {
 	exactSingle  bool
 	paramFast    paramFastRoute
 	hasParamFast bool
+	multiFast    multiParamFastRoute
+	hasMultiFast bool
 }
 
 type paramFastRoute struct {
@@ -57,6 +59,17 @@ type paramFastRoute struct {
 	suffix string
 	key    string
 	value  any
+}
+
+type multiParamFastRoute struct {
+	parts []multiParamPart
+	value any
+}
+
+type multiParamPart struct {
+	static string
+	key    string
+	param  bool
 }
 
 type node struct {
@@ -192,6 +205,37 @@ func (t *Table) Add(method, path string, value any) (*Table, error) {
 			}
 		}
 	}
+	paramCount := 0
+	hasWildcard := false
+	for _, part := range parts {
+		switch part.kind {
+		case segmentParam:
+			paramCount++
+		case segmentWildcard:
+			hasWildcard = true
+		}
+	}
+	if paramCount > 1 && !hasWildcard {
+		candidate := multiParamFastRoute{
+			parts: make([]multiParamPart, len(parts)),
+			value: value,
+		}
+		for index, part := range parts {
+			candidate.parts[index] = multiParamPart{
+				static: part.value,
+				key:    part.value,
+				param:  part.kind == segmentParam,
+			}
+		}
+		if tree.hasMultiFast {
+			if !sameMultiParamShape(tree.multiFast.parts, candidate.parts) {
+				tree.hasMultiFast = false
+			}
+		} else if tree.multiFast.parts == nil {
+			tree.multiFast = candidate
+			tree.hasMultiFast = true
+		}
+	}
 	next.routes = append(next.routes, Route{Method: method, Path: path})
 	return next, nil
 }
@@ -238,6 +282,25 @@ func (t *Table) MatchSingleParam(method, path string, params Params) (value any,
 		return nil, nil, false
 	}
 	return tree.matchParamFast(path, params[:0])
+}
+
+// MatchMultiParam tries the precomputed multi-parameter matcher. A false
+// result means the caller must use MatchWithParams for complete route and
+// method semantics.
+func (t *Table) MatchMultiParam(method, path string, params Params) (value any, matched Params, ok bool) {
+	if t == nil {
+		return nil, nil, false
+	}
+	var tree *methodTree
+	if index, found := standardMethodIndex(method); found {
+		tree = t.standard[index]
+	} else {
+		tree = t.methods[method]
+	}
+	if tree == nil || !tree.hasMultiFast {
+		return nil, nil, false
+	}
+	return tree.matchMultiParamFast(path, params[:0])
 }
 
 // MatchStatic checks only the exact static route index. It avoids request path
@@ -369,6 +432,52 @@ func (t *methodTree) matchParamFast(path string, params Params) (any, Params, bo
 	return route.value, append(params, Param{Key: route.key, Value: value}), true
 }
 
+func (t *methodTree) matchMultiParamFast(path string, params Params) (any, Params, bool) {
+	if path == "" || path[0] != '/' {
+		return nil, nil, false
+	}
+	position := 0
+	for _, part := range t.multiFast.parts {
+		if position >= len(path) || path[position] != '/' {
+			return nil, nil, false
+		}
+		start := position + 1
+		end := start
+		for end < len(path) && path[end] != '/' {
+			if path[end] == '?' || path[end] == '#' {
+				return nil, nil, false
+			}
+			end++
+		}
+		if end == start {
+			return nil, nil, false
+		}
+		segment := path[start:end]
+		if part.param {
+			params = append(params, Param{Key: part.key, Value: segment})
+		} else if segment != part.static {
+			return nil, nil, false
+		}
+		position = end
+	}
+	if position != len(path) {
+		return nil, nil, false
+	}
+	return t.multiFast.value, params, true
+}
+
+func sameMultiParamShape(left, right []multiParamPart) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
+}
+
 func hasRouteDelimiter(value string) bool {
 	for index := 0; index < len(value); index++ {
 		switch value[index] {
@@ -434,6 +543,8 @@ func cloneTable(source *Table) *Table {
 			exactSingle:  tree.exactSingle,
 			paramFast:    tree.paramFast,
 			hasParamFast: tree.hasParamFast,
+			multiFast:    tree.multiFast,
+			hasMultiFast: tree.hasMultiFast,
 		}
 		if len(tree.exact) > 0 {
 			cloned.exact = make(map[string]any, len(tree.exact))

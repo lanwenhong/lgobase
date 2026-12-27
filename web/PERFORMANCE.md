@@ -389,3 +389,15 @@ Gin 的 JSON renderer 在编码成功后直接调用 response writer。lgobase �
 | 静态 route-only | 25.12 ns/op | 26.09 ns/op | 快约 3.7% | 双方 0 B/op，0 allocs/op |
 | 单参数 route-only | 31.39 ns/op | 30.02 ns/op | 慢约 4.6% | 双方 0 B/op，0 allocs/op |
 | 路由 + JSON | 933.5 ns/op | 947.8 ns/op | 快约 1.5% | 双方 1450 B/op，17 allocs/op |
+
+## P0-19 多参数路由 Gin 风格快路径
+
+参考 Gin `tree.go:getValue` 的处理流程，注册时保存多参数路由的静态段和参数名。请求命中时
+单次扫描路径段，直接把参数写入调用方提供的 Params 存储，避免 `parseRequestPath`、递归
+节点匹配和中间结果切片。多个形状冲突的多参数路由继续回退通用树匹配，通配符也保持原流程。
+
+| 场景 | 优化前 | 优化后 | Gin | 内存 / 分配 |
+| --- | ---: | ---: | ---: | ---: |
+| 多参数 route-only | 约 190 ns/op | 约 58 ns/op | 约 72 ns/op | 三者 0 B/op，0 allocs/op |
+
+参数顺序、静态段优先级、空段、查询符号和片段符号校验均有回归测试。

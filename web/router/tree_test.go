@@ -113,3 +113,23 @@ func TestTableFastSingleParamPreservesPathBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestTableFastMultiParamPreservesSegments(t *testing.T) {
+	table, err := router.New().Add("GET", "/items/:category/detail/:id", "multi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	storage := make(router.Params, 0, 2)
+	value, params, ok := table.MatchMultiParam("GET", "/items/books/detail/42", storage)
+	if !ok || value != "multi" || len(params) != 2 || params[0].Value != "books" || params[1].Value != "42" {
+		t.Fatalf("fast multi match = %#v %#v %v", value, params, ok)
+	}
+	if &params[:1][0] != &storage[:1][0] {
+		t.Fatal("fast multi matcher did not reuse caller storage")
+	}
+	for _, path := range []string{"/items//detail/42", "/items/books/detail/", "/items/books/detail/42?x=1", "/items/books/other/42"} {
+		if value, _, ok := table.MatchMultiParam("GET", path, storage[:0]); ok || value != nil {
+			t.Fatalf("invalid fast multi path %q matched %#v", path, value)
+		}
+	}
+}
