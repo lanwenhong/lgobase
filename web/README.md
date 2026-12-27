@@ -324,6 +324,140 @@ engine.GET("/orders/:id", func(c *web.Context) {
 `middleware.WithORM` 只注入已有的 `*orm.DB` 和 `*orm.Router`，不会创建或关闭连接池。
 读写路由仍由 ORM Router 决定，HTTP 层只负责传递请求 Context。
 
+### 带 dbpool 和读写分离的完整 main.go
+
+数据库连接池应在进程启动阶段初始化一次，位置通常是 `main` 的配置加载部分。不要在
+HTTP Handler 中读取 db.ini、创建 `sql.DB` 或打开 ORM 连接。下面的例子使用生产兼容的
+加密或明文 `db.ini`，通过 `qfconf://` token 创建一个读写 Router。
+
+示例中的 `Order` 和 `CreateOrderRequest` 是应用自己的结构体，实际项目中替换为对应的模型和
+请求类型即可。应用已经初始化现有 logger 时，不需要重复调用 `logger.NewDefaultGLog()`。
+
+```go
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+
+	"github.com/lanwenhong/lgobase/dbpool"
+	"github.com/lanwenhong/lgobase/logger"
+	"github.com/lanwenhong/lgobase/orm"
+	"github.com/lanwenhong/lgobase/web"
+	"github.com/lanwenhong/lgobase/web/middleware"
+	webserver "github.com/lanwenhong/lgobase/web/server"
+)
+
+func main() {
+	ctx := context.Background()
+
+	// 日志和数据库池都在启动阶段初始化一次。
+	logger.NewDefaultGLog()
+	pool, err := dbpool.DbpoolNewFromFile(ctx, "/etc/orders/db.ini")
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if err := pool.AddRouter(
+		ctx,
+		"orders",
+		"qfconf://orders_router?maxopen=100&maxidle=50",
+	); err != nil {
+		log.Fatal(err)
+	}
+	router := pool.LgoRouters["orders"]
+	if router == nil {
+		log.Fatal("orders router was not initialized")
+	}
+	defer router.Close()
+
+	// Primary 用于需要直接访问主库的场景，Router 负责读写分离。
+	primary := router.Primary()
+	engine := web.New()
+	engine.Use(
+		middleware.Recovery(),
+		middleware.RequestID(),
+		middleware.TraceContext(),
+		middleware.WithORM(primary, router),
+	)
+
+	if err := engine.GET("/orders/:id", func(c *web.Context) {
+		requestContext := c.RequestContext()
+		query := router.NewQuery().Table("orders").Where(orm.Eq("id", c.Param("id")))
+		var orders []Order
+		if err := router.FindContext(requestContext, query, &orders); err != nil {
+			_ = c.Error(http.StatusInternalServerError, "query_failed", "query failed")
+			return
+		}
+		_ = c.JSON(http.StatusOK, orders)
+	}); err != nil {
+		log.Fatal(err)
+	}
+
+	if err := engine.POST("/orders", func(c *web.Context) {
+		var input CreateOrderRequest
+		if err := c.ShouldBindJSON(&input); err != nil {
+			_ = c.Error(http.StatusBadRequest, "invalid_request", "invalid request")
+			return
+		}
+		if _, err := router.CreateContext(c.RequestContext(), &input); err != nil {
+			_ = c.Error(http.StatusInternalServerError, "create_failed", "create failed")
+			return
+		}
+		_ = c.NoContent(http.StatusCreated)
+	}); err != nil {
+		log.Fatal(err)
+	}
+
+	httpServer, err := webserver.New(engine, webserver.DefaultConfig())
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
+}
+```
+
+初始化顺序是日志、dbpool 配置、物理连接池、读写 Router、Web Engine 和 HTTP Server。
+`DbpoolNewFromFile` 会在内存中解密 db.ini，`AddRouter` 打开主库和副本连接。正常退出时调用
+`router.Close()`，它会关闭 Router 管理的主库和所有副本连接。
+
+`router.FindContext` 会把查询轮询到健康副本，写操作 `CreateContext` 固定使用主库。读写 Router
+的 `read_after_write` 窗口会在写入后把短时间内的查询切回主库。每个数据库操作都使用
+`c.RequestContext()`，因此客户端断开、HTTP 超时和服务关闭可以取消数据库调用。
+
+`db.ini` 的逻辑路由只引用物理连接段，示例配置如下。
+
+```ini
+[orders_primary]
+driver = mysql
+host = 10.0.0.10
+port = 3306
+user = app
+pswd = password
+dtbs = orders
+
+[orders_replica_01]
+driver = mysql
+host = 10.0.0.11
+port = 3306
+user = app_read
+pswd = password
+dtbs = orders
+
+[orders_router]
+kind = readwrite
+primary = orders_primary
+replicas = orders_replica_01
+read_after_write = 1s
+replica_recovery_interval = 5s
+```
+
+生产环境可以把同一文件替换为历史加密格式，代码和 token 不变。密码、主机和数据库名称
+只放在配置文件中，不要从请求参数读取，也不要在 Handler 里拼接 DSN。
+
 `middleware.Logger` 只记录方法、路径、状态、响应大小、请求 ID 和耗时。查询串、Cookie、
 Authorization 和请求体不会被默认记录。
 
