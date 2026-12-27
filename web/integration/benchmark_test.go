@@ -475,6 +475,83 @@ func BenchmarkGinRouteOnlyStatic(b *testing.B) {
 	}
 }
 
+func BenchmarkLgoRouteNotFound(b *testing.B) {
+	engine := web.New()
+	if err := engine.GET("/health", func(c *web.Context) { c.Status(http.StatusNoContent) }); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/missing", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNotFound {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinRouteNotFound(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.NoRoute(func(c *gin.Context) {
+		c.JSON(http.StatusNotFound, web.ErrorResponse{Code: "not_found", Message: "route not found"})
+	})
+	engine.GET("/health", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	request := httptest.NewRequest(http.MethodGet, "/missing", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNotFound {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkLgoMethodNotAllowed(b *testing.B) {
+	engine := web.New()
+	if err := engine.POST("/orders", func(c *web.Context) { c.Status(http.StatusCreated) }); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/orders", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusMethodNotAllowed {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinMethodNotAllowed(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.HandleMethodNotAllowed = true
+	engine.NoMethod(func(c *gin.Context) {
+		c.JSON(http.StatusMethodNotAllowed, web.ErrorResponse{Code: "method_not_allowed", Message: "method not allowed"})
+	})
+	engine.POST("/orders", func(c *gin.Context) { c.Status(http.StatusCreated) })
+	request := httptest.NewRequest(http.MethodGet, "/orders", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusMethodNotAllowed {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
 type benchmarkResponseWriter struct {
 	header http.Header
 	status int

@@ -288,6 +288,15 @@ RequestID、Trace 和 ORM Context 组合场景为 608 B/op、11 allocs/op，Gin 
 15 allocs/op。Timeout 场景双方均为 592 B/op、5 allocs/op，耗时处于同一范围。完整 Web 测试、
 race 和 vet 均通过。
 
+### P0-23 默认错误响应快路径（已完成）
+
+默认 404 和 405 响应改为复用不可变 JSON 字节，跳过固定错误结构的重复编码。自定义
+ErrorHandler 继续使用原有流程，已写响应仍然不会追加错误 body。
+
+404 从约 470 ns/op、152 B、6 allocs 降到约 242 ns/op、24 B、2 allocs。405 从约 550 ns/op、
+200 B、8 allocs 降到约 330 ns/op、56 B、4 allocs。两项耗时均低于 Gin 对照，错误 body、Allow
+Header、Content-Type 和自定义错误处理测试已覆盖。
+
 ### P0-22 中间件链错误路径优化（已完成）
 
 profile 发现 `TraceContext` 对缺省或非法 `X-Trace-Depth` 调用 `strconv.Atoi`，错误路径每次

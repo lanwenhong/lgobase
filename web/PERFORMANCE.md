@@ -447,3 +447,16 @@ profile 显示 `TraceContext` 在缺少 `X-Trace-Depth` 时调用 `strconv.Atoi(
 
 `Request.WithContext` 和 Header 写入仍保持标准实现，避免改变请求 Context 生命周期和响应 Header
 安全语义。中间件组合基准、深度值边界测试、race 和 vet 均通过。
+
+## P0-23 默认错误响应快路径
+
+profile 显示默认 404 和 405 每次都会为固定的错误结构执行 JSON 编码。现在对框架内置的两种
+错误响应保存不可变 JSON 字节，仍通过统一的响应写入路径发送，并保留已提交响应保护。自定义
+ErrorHandler 和其他错误内容继续使用原有 JSON 编码流程。
+
+| 场景 | 优化前 | 优化后 | Gin 对照 |
+| --- | ---: | ---: | ---: |
+| 404 未匹配路由 | 约 470 ns/op，152 B，6 allocs | 约 242 ns/op，24 B，2 allocs | 约 330–385 ns/op，96 B，3 allocs |
+| 405 方法不允许 | 约 550 ns/op，200 B，8 allocs | 约 330 ns/op，56 B，4 allocs | 约 375–490 ns/op，128 B，4 allocs |
+
+错误响应 body、Content-Type、Allow Header、已提交响应和自定义错误处理均有回归测试。

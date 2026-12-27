@@ -65,8 +65,33 @@ func New() *Engine {
 }
 
 func defaultErrorHandler(c *Context, status int, code, message string) {
+	switch {
+	case status == http.StatusNotFound && code == "not_found" && message == "route not found":
+		_ = c.writeJSONBody(status, defaultNotFoundBody)
+		return
+	case status == http.StatusMethodNotAllowed && code == "method_not_allowed" && message == "method not allowed":
+		_ = c.writeJSONBody(status, defaultMethodNotAllowedBody)
+		return
+	}
 	_ = c.Error(status, code, message)
 }
+
+func notFoundRouteHandler(c *Context) {
+	if c != nil && c.engine != nil {
+		c.engine.writeError(c, http.StatusNotFound, "not_found", "route not found")
+	}
+}
+
+func methodNotAllowedRouteHandler(c *Context) {
+	if c != nil && c.engine != nil {
+		c.engine.writeError(c, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
+	}
+}
+
+var (
+	defaultNotFoundBody         = []byte(`{"code":"not_found","message":"route not found"}`)
+	defaultMethodNotAllowedBody = []byte(`{"code":"method_not_allowed","message":"method not allowed"}`)
+)
 
 // Use appends handlers to the application-wide chain. A nil handler is a
 // programming error and causes a panic during application setup.
@@ -348,9 +373,7 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		chain = append(chain, handlers...)
 		if len(allowed) > 0 {
 			writer.Header().Set("Allow", joinMethods(allowed))
-			chain = append(chain, func(context *Context) {
-				e.writeError(context, http.StatusMethodNotAllowed, "method_not_allowed", "method not allowed")
-			})
+			chain = append(chain, methodNotAllowedRouteHandler)
 			context.handlers = chain
 			context.Next()
 			if !context.Written() {
@@ -359,9 +382,7 @@ func (e *Engine) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 			context.release(&e.contextPool)
 			return
 		}
-		chain = append(chain, func(context *Context) {
-			e.writeError(context, http.StatusNotFound, "not_found", "route not found")
-		})
+		chain = append(chain, notFoundRouteHandler)
 		context.handlers = chain
 		context.Next()
 		if !context.Written() {

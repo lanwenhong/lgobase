@@ -530,13 +530,23 @@ func (c *Context) JSON(status int, value any) error {
 	if err != nil {
 		return err
 	}
+	return c.writeJSONBody(status, body)
+}
+
+func (c *Context) writeJSONBody(status int, body []byte) error {
+	if c == nil || c.Writer == nil {
+		return ErrNilContext
+	}
+	if c.Written() {
+		return ErrResponseCommitted
+	}
 	if response, ok := c.Writer.(*responseWriter); ok && response == c.response {
 		c.Header().Set("Content-Type", "application/json; charset=utf-8")
 		response.WriteHeader(status)
 		if status == http.StatusNoContent || status == http.StatusNotModified || (c.Request != nil && c.Request.Method == http.MethodHead) {
 			return nil
 		}
-		_, err = response.Write(body)
+		_, err := response.Write(body)
 		return err
 	}
 	c.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -544,7 +554,7 @@ func (c *Context) JSON(status int, value any) error {
 	if status == http.StatusNoContent || status == http.StatusNotModified || (c.Request != nil && c.Request.Method == http.MethodHead) {
 		return nil
 	}
-	_, err = c.Write(body)
+	_, err := c.Write(body)
 	return err
 }
 
