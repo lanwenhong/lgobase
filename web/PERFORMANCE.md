@@ -378,3 +378,14 @@ Gin 的 JSON renderer 在编码成功后直接调用 response writer。lgobase �
 | --- | ---: | ---: | ---: |
 | 路由 + JSON | 约 1020 ns/op | 约 950–990 ns/op | 约 950–1020 ns/op |
 | 内存 / 分配 | 1450 B/op，17 | 1450 B/op，17 | 1450 B/op，17 |
+
+## 最新三项复核
+
+本次使用 Go 1.27.5、Apple M2、相同 benchmark 写入器，每项运行 2 秒并重复 5 次，表格取
+中位数。耗时受本机调度影响，结果用于同机同口径比较。
+
+| 场景 | lgobase | Gin | lgobase 相对 Gin | 内存 / 分配 |
+| --- | ---: | ---: | ---: | ---: |
+| 静态 route-only | 25.12 ns/op | 26.09 ns/op | 快约 3.7% | 双方 0 B/op，0 allocs/op |
+| 单参数 route-only | 31.39 ns/op | 30.02 ns/op | 慢约 4.6% | 双方 0 B/op，0 allocs/op |
+| 路由 + JSON | 933.5 ns/op | 947.8 ns/op | 快约 1.5% | 双方 1450 B/op，17 allocs/op |
