@@ -597,11 +597,21 @@ Gzip 中间件的编码协商从多次 `strings.Split` 改为索引扫描，内�
 ### Gin Gzip 对照
 
 使用 `gin-contrib/gzip v1.2.12`，双方使用相同的响应 body、`Accept-Encoding: gzip` 请求头和
-benchmark writer。Gin 插件默认池化 `gzip.Writer`，lgobase 当前版本每次请求创建新的压缩器。
+benchmark writer。Gin 插件和本轮优化后的 lgobase 都使用池化 `gzip.Writer`。
 
 | 场景 | lgobase | Gin + gin-contrib/gzip | lgobase 内存 / 分配 | Gin 内存 / 分配 |
 | --- | ---: | ---: | ---: | ---: |
-| gzip 压缩响应 | 约 116–121 µs/op | 约 2.59–2.97 µs/op | 约 1.077 MB/op，19 | 约 201–203 B/op，5 |
+| gzip 压缩响应，池化前 | 约 116–121 µs/op | 约 2.59–2.97 µs/op | 约 1.077 MB/op，19 | 约 201–203 B/op，5 |
+| gzip 压缩响应，池化后 | 约 3.21–3.52 µs/op | 约 3.17–3.39 µs/op | 约 364–393 B/op，5 | 约 198–219 B/op，5 |
 
-这个差距主要来自压缩器生命周期管理，不代表 Gzip 协商解析本身。下一项应优先为 lgobase
-增加受控的 `gzip.Writer` 池，复用时调用 `Reset`，请求结束后清理并归还，随后重新运行相同对照。
+池化后 lgobase 的耗时已经与 Gin 处于同一范围，分配次数相同，内存差距约 150–190 B。剩余差异
+主要来自两边中间件包装器和响应状态管理，不再是 gzip 压缩器创建成本。
+
+## P0-31 Gzip Writer 池化
+
+lgobase 增加了受控 `sync.Pool`。压缩器从池中取出后通过 `Reset` 绑定当前响应，关闭后重置到
+`io.Discard` 再归还，避免跨请求保留响应 Writer。无压缩、空响应、错误状态和请求 panic 路径
+不会创建压缩器，现有响应清理流程保持不变。
+
+池化前每次压缩请求约分配 1.077 MB，池化后降到约 364–393 B。完整 web 测试、竞态测试、Gin
+对照 benchmark 和错误响应回归均已通过。

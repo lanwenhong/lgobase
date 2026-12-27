@@ -2,12 +2,20 @@ package middleware
 
 import (
 	"compress/gzip"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/lanwenhong/lgobase/web"
 )
+
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		return gzip.NewWriter(io.Discard)
+	},
+}
 
 // Gzip enables gzip compression for eligible responses when the client
 // advertises support. It keeps status and byte accounting in web.Context by
@@ -62,10 +70,7 @@ func (w *gzipResponseWriter) Write(body []byte) (int, error) {
 	if !w.compress {
 		return w.ResponseWriter.Write(body)
 	}
-	if w.gzipWriter == nil {
-		w.gzipWriter = gzip.NewWriter(w.ResponseWriter)
-	}
-	return w.gzipWriter.Write(body)
+	return w.ensureGzipWriter().Write(body)
 }
 
 func (w *gzipResponseWriter) Flush() {
@@ -73,10 +78,7 @@ func (w *gzipResponseWriter) Flush() {
 		w.WriteHeader(http.StatusOK)
 	}
 	if w.compress {
-		if w.gzipWriter == nil {
-			w.gzipWriter = gzip.NewWriter(w.ResponseWriter)
-		}
-		_ = w.gzipWriter.Flush()
+		_ = w.ensureGzipWriter().Flush()
 	}
 	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
 		flusher.Flush()
@@ -84,9 +86,22 @@ func (w *gzipResponseWriter) Flush() {
 }
 
 func (w *gzipResponseWriter) finish() {
-	if w.gzipWriter != nil {
-		_ = w.gzipWriter.Close()
+	if w.gzipWriter == nil {
+		return
 	}
+	writer := w.gzipWriter
+	_ = writer.Close()
+	writer.Reset(io.Discard)
+	gzipWriterPool.Put(writer)
+	w.gzipWriter = nil
+}
+
+func (w *gzipResponseWriter) ensureGzipWriter() *gzip.Writer {
+	if w.gzipWriter == nil {
+		w.gzipWriter = gzipWriterPool.Get().(*gzip.Writer)
+		w.gzipWriter.Reset(w.ResponseWriter)
+	}
+	return w.gzipWriter
 }
 
 func (w *gzipResponseWriter) Unwrap() http.ResponseWriter {
