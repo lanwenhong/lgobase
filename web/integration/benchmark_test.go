@@ -422,6 +422,45 @@ func BenchmarkGinHTMLResponse(b *testing.B) {
 	}
 }
 
+func BenchmarkLgoRedirectResponse(b *testing.B) {
+	engine := web.New()
+	if err := engine.GET("/old", func(c *web.Context) {
+		if err := c.Redirect(http.StatusFound, "/new?from=old"); err != nil {
+			b.Fatal(err)
+		}
+	}); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/old", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusFound {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinRedirectResponse(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.GET("/old", func(c *gin.Context) { c.Redirect(http.StatusFound, "/new?from=old") })
+	request := httptest.NewRequest(http.MethodGet, "/old", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusFound {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
 func BenchmarkLgoRouteOnlyWriteString(b *testing.B) {
 	engine := web.New()
 	if err := engine.GET("/health", func(c *web.Context) {

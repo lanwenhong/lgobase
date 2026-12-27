@@ -629,3 +629,15 @@ HTML 基线使用相同的 `html/template` 模板、数据、状态码和 benchm
 
 优化后多轮结果受调度影响，耗时与 Gin 处于同一范围，分配次数少 2 次，内存少约 32 B。模板
 错误仍不会提交响应，新增了错误回归测试。
+
+## P0-33 Redirect 成功路径对照
+
+Redirect 使用相同的 `http.Redirect`、302 状态、目标 URL 和 benchmark writer。lgobase 额外保留
+了 CRLF 注入校验，并在状态码非法时返回错误，不改变合法重定向的标准库行为。
+
+| 场景 | lgobase | Gin 1.13.0 | lgobase 内存 / 分配 | Gin 内存 / 分配 |
+| --- | ---: | ---: | ---: | ---: |
+| 302 重定向 | 约 353–387 ns/op | 约 384–474 ns/op | 256 B/op，6 | 288 B/op，7 |
+
+Redirect 已经快于 Gin，内存少约 32 B，分配少 1 次。本项没有修改生产代码，只增加了 Gin
+对照 benchmark 和文档记录。
