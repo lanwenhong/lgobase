@@ -25,27 +25,20 @@ func TraceContext() web.HandlerFunc {
 		if c == nil || c.Request == nil {
 			return
 		}
-		metadata, requestContext, created := requestMetadata(c.Request.Context())
 		traceID := c.Request.Header.Get(TraceIDHeader)
 		if !validTraceValue(traceID) {
 			traceID = uuid.NewString()
 		}
-		metadata.traceID = traceID
-		metadata.hasTraceID = true
+		c.SetRequestContextValue("trace_id", traceID)
 		c.Set("trace_id", traceID)
 		c.Header().Set(TraceIDHeader, traceID)
 		if clientService := c.Request.Header.Get(ClientServiceHeader); validTraceValue(clientService) {
-			metadata.clientService = clientService
-			metadata.hasService = true
+			c.SetRequestContextValue("client_service", clientService)
 			c.Set("client_service", clientService)
 		}
 		if traceDepth := c.Request.Header.Get(TraceDepthHeader); validTraceDepth(traceDepth) {
-			metadata.traceDepth = traceDepth
-			metadata.hasDepth = true
+			c.SetRequestContextValue("trace_depth", traceDepth)
 			c.Set("trace_depth", traceDepth)
-		}
-		if created {
-			c.Request = c.Request.WithContext(requestContext)
 		}
 		c.Next()
 	}

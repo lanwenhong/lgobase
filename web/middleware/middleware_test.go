@@ -3,6 +3,7 @@ package middleware_test
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -93,6 +94,29 @@ func TestTimeoutLeavesSuccessfulResponseUntouched(t *testing.T) {
 	}
 }
 
+func TestTimeoutPreservesParentCancellation(t *testing.T) {
+	engine := web.New()
+	engine.Use(middleware.Timeout(time.Second))
+	if err := engine.GET("/cancelled", func(c *web.Context) {
+		if c.RequestContext().Err() != context.Canceled {
+			t.Fatalf("request context error = %v", c.RequestContext().Err())
+		}
+		if err := c.NoContent(http.StatusNoContent); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	parent, cancel := context.WithCancel(context.Background())
+	cancel()
+	request := httptest.NewRequest(http.MethodGet, "/cancelled", nil).WithContext(parent)
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNoContent {
+		t.Fatalf("response = %d", recorder.Code)
+	}
+}
+
 func TestRecoveryDoesNotReplaceCommittedResponse(t *testing.T) {
 	engine := web.New()
 	engine.Use(middleware.Recovery())
@@ -168,6 +192,31 @@ func TestRequestIDAndTraceContextComposeInEitherOrder(t *testing.T) {
 	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/metadata", nil))
 	if recorder.Code != http.StatusNoContent {
 		t.Fatalf("status = %d", recorder.Code)
+	}
+}
+
+func TestRequestContextMetadataIsNotReusedAcrossRequests(t *testing.T) {
+	engine := web.New()
+	engine.Use(middleware.RequestID())
+	var first context.Context
+	if err := engine.GET("/metadata", func(c *web.Context) {
+		if first == nil {
+			first = c.RequestContext()
+		}
+		if err := c.NoContent(http.StatusNoContent); err != nil {
+			t.Fatal(err)
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	firstRequest := httptest.NewRequest(http.MethodGet, "/metadata", nil)
+	firstRequest.Header.Set(middleware.RequestIDHeader, "first-request")
+	engine.ServeHTTP(httptest.NewRecorder(), firstRequest)
+	secondRequest := httptest.NewRequest(http.MethodGet, "/metadata", nil)
+	secondRequest.Header.Set(middleware.RequestIDHeader, "second-request")
+	engine.ServeHTTP(httptest.NewRecorder(), secondRequest)
+	if got := first.Value("request_id"); got != "first-request" {
+		t.Fatalf("retained request context value = %v", got)
 	}
 }
 

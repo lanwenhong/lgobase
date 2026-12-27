@@ -58,6 +58,7 @@ type Context struct {
 	bindingLoaded   bool
 	db              *orm.DB
 	router          *orm.Router
+	requestScope    *requestScopeContext
 	response        *responseWriter
 	multipartForm   *multipart.Form
 	cleanups        []func()
@@ -131,6 +132,7 @@ func (c *Context) release(pool *sync.Pool) {
 	c.bindingLoaded = false
 	c.db = nil
 	c.router = nil
+	c.requestScope = nil
 	c.response = nil
 	c.multipartForm = nil
 	pool.Put(c)
@@ -346,11 +348,7 @@ func (c *Context) SetDB(db *orm.DB) {
 	}
 	c.db = db
 	if c.Request != nil {
-		dependencies, requestContext, created := requestDependencies(c.Request.Context())
-		dependencies.db = db
-		if created {
-			c.Request = c.Request.WithContext(requestContext)
-		}
+		c.ensureRequestScope().db = db
 	}
 }
 
@@ -369,11 +367,7 @@ func (c *Context) SetRouter(router *orm.Router) {
 	}
 	c.router = router
 	if c.Request != nil {
-		dependencies, requestContext, created := requestDependencies(c.Request.Context())
-		dependencies.router = router
-		if created {
-			c.Request = c.Request.WithContext(requestContext)
-		}
+		c.ensureRequestScope().router = router
 	}
 }
 
@@ -388,29 +382,77 @@ func (c *Context) Router() (*orm.Router, bool) {
 type dbContextKey struct{}
 type routerContextKey struct{}
 
-type requestDependenciesContext struct {
-	context.Context
-	db     *orm.DB
-	router *orm.Router
+// SetRequestContextValue stores one of the framework metadata values in the
+// request context. Middleware uses this method so multiple metadata and ORM
+// values share one request wrapper and one Request.WithContext call.
+func (c *Context) SetRequestContextValue(key string, value any) {
+	if c == nil || c.Request == nil {
+		return
+	}
+	c.ensureRequestScope().setValue(key, value)
 }
 
-func (c *requestDependenciesContext) Value(key any) any {
+type requestScopeContext struct {
+	context.Context
+	db            *orm.DB
+	router        *orm.Router
+	requestID     string
+	traceID       string
+	clientService string
+	traceDepth    string
+	hasRequestID  bool
+	hasTraceID    bool
+	hasService    bool
+	hasDepth      bool
+}
+
+func (c *requestScopeContext) Value(key any) any {
 	switch key {
 	case dbContextKey{}:
 		return c.db
 	case routerContextKey{}:
 		return c.router
-	default:
-		return c.Context.Value(key)
+	case "request_id":
+		if c.hasRequestID {
+			return c.requestID
+		}
+	case "trace_id":
+		if c.hasTraceID {
+			return c.traceID
+		}
+	case "client_service":
+		if c.hasService {
+			return c.clientService
+		}
+	case "trace_depth":
+		if c.hasDepth {
+			return c.traceDepth
+		}
+	}
+	return c.Context.Value(key)
+}
+
+func (c *requestScopeContext) setValue(key string, value any) {
+	switch key {
+	case "request_id":
+		c.requestID, c.hasRequestID = value.(string), true
+	case "trace_id":
+		c.traceID, c.hasTraceID = value.(string), true
+	case "client_service":
+		c.clientService, c.hasService = value.(string), true
+	case "trace_depth":
+		c.traceDepth, c.hasDepth = value.(string), true
 	}
 }
 
-func requestDependencies(requestContext context.Context) (*requestDependenciesContext, context.Context, bool) {
-	if dependencies, ok := requestContext.(*requestDependenciesContext); ok {
-		return dependencies, requestContext, false
+func (c *Context) ensureRequestScope() *requestScopeContext {
+	if c.requestScope != nil {
+		return c.requestScope
 	}
-	dependencies := &requestDependenciesContext{Context: requestContext}
-	return dependencies, dependencies, true
+	requestContext := c.Request.Context()
+	c.requestScope = &requestScopeContext{Context: requestContext}
+	c.Request = c.Request.WithContext(c.requestScope)
+	return c.requestScope
 }
 
 // DBFromContext retrieves an ORM database previously installed by SetDB.

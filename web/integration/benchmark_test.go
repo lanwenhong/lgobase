@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -106,6 +107,101 @@ func BenchmarkGinComparableMiddlewareChain(b *testing.B) {
 		engine.ServeHTTP(recorder, request)
 		if recorder.Code != http.StatusOK {
 			b.Fatalf("status = %d", recorder.Code)
+		}
+	}
+}
+
+func BenchmarkLgoTimeoutMiddleware(b *testing.B) {
+	engine := web.New()
+	engine.Use(middleware.Timeout(time.Hour))
+	if err := engine.GET("/health", func(c *web.Context) { c.Status(http.StatusNoContent) }); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinTimeoutMiddleware(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		requestContext, cancel := context.WithTimeout(c.Request.Context(), time.Hour)
+		defer cancel()
+		c.Request = c.Request.WithContext(requestContext)
+		c.Next()
+	})
+	engine.GET("/health", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkLgoMetadataORMContext(b *testing.B) {
+	engine := web.New()
+	engine.Use(middleware.RequestID(), middleware.TraceContext(), middleware.WithORM(&orm.DB{}, &orm.Router{}))
+	if err := engine.GET("/health", func(c *web.Context) { c.Status(http.StatusNoContent) }); err != nil {
+		b.Fatal(err)
+	}
+	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	request.Header.Set(middleware.RequestIDHeader, "request-id")
+	request.Header.Set(middleware.TraceIDHeader, "trace-id")
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
+		}
+	}
+}
+
+func BenchmarkGinMetadataORMContext(b *testing.B) {
+	gin.SetMode(gin.ReleaseMode)
+	engine := gin.New()
+	engine.Use(func(c *gin.Context) {
+		requestContext := c.Request.Context()
+		requestID := c.GetHeader(middleware.RequestIDHeader)
+		traceID := c.GetHeader(middleware.TraceIDHeader)
+		requestContext = context.WithValue(requestContext, "request_id", requestID)
+		requestContext = context.WithValue(requestContext, "trace_id", traceID)
+		requestContext = context.WithValue(requestContext, "db", &orm.DB{})
+		requestContext = context.WithValue(requestContext, "router", &orm.Router{})
+		c.Request = c.Request.WithContext(requestContext)
+		c.Header(middleware.RequestIDHeader, requestID)
+		c.Header(middleware.TraceIDHeader, traceID)
+		c.Next()
+	})
+	engine.GET("/health", func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	request := httptest.NewRequest(http.MethodGet, "/health", nil)
+	request.Header.Set(middleware.RequestIDHeader, "request-id")
+	request.Header.Set(middleware.TraceIDHeader, "trace-id")
+	writer := newBenchmarkResponseWriter()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		writer.reset()
+		engine.ServeHTTP(writer, request)
+		if writer.status != http.StatusNoContent {
+			b.Fatalf("status = %d", writer.status)
 		}
 	}
 }

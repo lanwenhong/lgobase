@@ -25,12 +25,7 @@ func RequestID() web.HandlerFunc {
 		if !validRequestID(requestID) {
 			requestID = uuid.NewString()
 		}
-		metadata, requestContext, created := requestMetadata(c.Request.Context())
-		metadata.requestID = requestID
-		metadata.hasRequestID = true
-		if created {
-			c.Request = c.Request.WithContext(requestContext)
-		}
+		c.SetRequestContextValue("request_id", requestID)
 		c.Set("request_id", requestID)
 		c.Header().Set(RequestIDHeader, requestID)
 		c.Next()

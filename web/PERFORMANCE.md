@@ -419,3 +419,17 @@ Gin 的 JSON renderer 在编码成功后直接调用 response writer。lgobase �
 
 本轮完成 `go test ./web/...`、`go test -race ./web/...` 和 `go vet ./web/...`。基准受本机调度
 影响，当前差距约 2 ns，继续以多轮中位数判断后续优化收益。
+
+## P0-21 请求 Context wrapper 合并
+
+RequestID、TraceContext、WithDB 和 WithRouter 现在共享一个请求级 Context wrapper。组合使用时
+只创建一次 wrapper 和一次 `Request.WithContext`，同时保留 `c.Request.Context()` 的标准语义。
+wrapper 不放回 Context 池复用，避免调用方保留请求 Context 后看到后续请求的数据。
+
+| 场景 | lgobase | Gin 对照 | 内存 / 分配 |
+| --- | ---: | ---: | ---: |
+| Timeout 中间件 | 约 359–369 ns/op | 约 365–400 ns/op | 双方 592 B/op，5 allocs/op |
+| RequestID + Trace + ORM Context | 约 609–778 ns/op | 约 555–680 ns/op | lgobase 608 B/op、11 allocs/op，Gin 800 B/op、15 allocs/op |
+
+Timeout 保持标准 `context.WithTimeout` 和 `Request.WithContext`，只将超时判断改为直接比较
+Context 的错误状态，没有改变父 Context 取消语义。父 Context 已取消时仍不会错误返回 504。

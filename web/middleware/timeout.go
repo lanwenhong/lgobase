@@ -2,7 +2,6 @@ package middleware
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"time"
 
@@ -23,7 +22,7 @@ func Timeout(duration time.Duration) web.HandlerFunc {
 		defer cancel()
 		c.Request = c.Request.WithContext(requestContext)
 		c.Next()
-		if errors.Is(requestContext.Err(), context.DeadlineExceeded) && !c.Written() {
+		if requestContext.Err() == context.DeadlineExceeded && !c.Written() {
 			c.Abort()
 			_ = c.Error(http.StatusGatewayTimeout, "request_timeout", "request timed out")
 		}

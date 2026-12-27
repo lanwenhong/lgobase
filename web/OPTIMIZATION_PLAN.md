@@ -277,3 +277,13 @@ slice 造成旧响应被后续请求改写。路由 + JSON 约 950–990 ns/op�
 通配符 route-only 约 34 ns/op，Gin 约 32 ns/op，双方保持 0 B/op 和 0 allocs/op。空段、查询
 符号、片段符号和 `/files` 空剩余语义均有测试，快路径失败时回退通用树匹配。`go test`、race
 和 vet 已通过。
+
+### P0-21 请求 Context wrapper 合并（已完成）
+
+RequestID、TraceContext、WithDB 和 WithRouter 共享一个请求级 wrapper，只执行一次
+`Request.WithContext`。wrapper 不复用，保证调用方保留的请求 Context 不会在后续请求中被修改。
+Timeout 保留标准 `context.WithTimeout` 语义，只将超时错误判断改为直接比较。
+
+RequestID、Trace 和 ORM Context 组合场景为 608 B/op、11 allocs/op，Gin 对照为 800 B/op、
+15 allocs/op。Timeout 场景双方均为 592 B/op、5 allocs/op，耗时处于同一范围。完整 Web 测试、
+race 和 vet 均通过。
