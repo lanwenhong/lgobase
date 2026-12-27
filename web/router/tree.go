@@ -42,11 +42,20 @@ type Route struct {
 }
 
 type methodTree struct {
-	root        *node
-	exact       map[string]any
-	exactPath   string
-	exactValue  any
-	exactSingle bool
+	root         *node
+	exact        map[string]any
+	exactPath    string
+	exactValue   any
+	exactSingle  bool
+	paramFast    paramFastRoute
+	hasParamFast bool
+}
+
+type paramFastRoute struct {
+	prefix string
+	suffix string
+	key    string
+	value  any
 }
 
 type node struct {
@@ -148,6 +157,39 @@ func (t *Table) Add(method, path string, value any) (*Table, error) {
 			tree.exactSingle = false
 		}
 	}
+	paramIndex := -1
+	for index, part := range parts {
+		switch part.kind {
+		case segmentParam:
+			if paramIndex != -1 {
+				paramIndex = -2
+			} else {
+				paramIndex = index
+			}
+		case segmentWildcard:
+			paramIndex = -2
+		}
+	}
+	if paramIndex >= 0 {
+		paramName := parts[paramIndex].value
+		marker := strings.Index(path, "/:"+paramName)
+		if marker >= 0 {
+			candidate := paramFastRoute{
+				prefix: path[:marker+1],
+				suffix: path[marker+2+len(paramName):],
+				key:    paramName,
+				value:  value,
+			}
+			if tree.hasParamFast {
+				if tree.paramFast.prefix != candidate.prefix || tree.paramFast.suffix != candidate.suffix {
+					tree.hasParamFast = false
+				}
+			} else if tree.paramFast.prefix == "" {
+				tree.paramFast = candidate
+				tree.hasParamFast = true
+			}
+		}
+	}
 	next.routes = append(next.routes, Route{Method: method, Path: path})
 	return next, nil
 }
@@ -225,8 +267,15 @@ func (t *Table) MatchWithParams(method, path string, params Params) (value any, 
 		}
 	}
 	if tree != nil {
-		if value, found := tree.exact[path]; found {
-			return value, nil, nil, true
+		if len(tree.exact) > 0 {
+			if value, found := tree.exact[path]; found {
+				return value, nil, nil, true
+			}
+		}
+		if tree.hasParamFast {
+			if value, matchedParams, found := tree.matchParamFast(path, params[:0]); found {
+				return value, matchedParams, nil, true
+			}
 		}
 	}
 	parts, err := parseRequestPath(path, requestParts[:0])
@@ -248,6 +297,26 @@ func (t *Table) MatchWithParams(method, path string, params Params) (value any, 
 	}
 	sort.Strings(allowed)
 	return nil, nil, allowed, false
+}
+
+func (t *methodTree) matchParamFast(path string, params Params) (any, Params, bool) {
+	route := t.paramFast
+	if !strings.HasPrefix(path, route.prefix) || !strings.HasSuffix(path, route.suffix) {
+		return nil, nil, false
+	}
+	start := len(route.prefix)
+	end := len(path) - len(route.suffix)
+	if end <= start {
+		return nil, nil, false
+	}
+	value := path[start:end]
+	for index := 0; index < len(value); index++ {
+		switch value[index] {
+		case '/', '?', '#':
+			return nil, nil, false
+		}
+	}
+	return route.value, append(params, Param{Key: route.key, Value: value}), true
 }
 
 func (n *node) match(parts []string, index int, params Params) (any, Params, bool) {
@@ -298,10 +367,12 @@ func cloneTable(source *Table) *Table {
 	result.routes = append(result.routes, source.routes...)
 	for method, tree := range source.methods {
 		cloned := &methodTree{
-			root:        cloneNode(tree.root),
-			exactPath:   tree.exactPath,
-			exactValue:  tree.exactValue,
-			exactSingle: tree.exactSingle,
+			root:         cloneNode(tree.root),
+			exactPath:    tree.exactPath,
+			exactValue:   tree.exactValue,
+			exactSingle:  tree.exactSingle,
+			paramFast:    tree.paramFast,
+			hasParamFast: tree.hasParamFast,
 		}
 		if len(tree.exact) > 0 {
 			cloned.exact = make(map[string]any, len(tree.exact))

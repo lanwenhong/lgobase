@@ -97,3 +97,19 @@ func TestTableMatchWithParamsReusesCallerStorage(t *testing.T) {
 		t.Fatalf("params = %#v", params)
 	}
 }
+
+func TestTableFastSingleParamPreservesPathBoundaries(t *testing.T) {
+	table, err := router.New().Add("GET", "/users/:id/profile", "profile")
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, params, _, ok := table.Match("GET", "/users/42/profile")
+	if !ok || value != "profile" || len(params) != 1 || params[0].Value != "42" {
+		t.Fatalf("fast param match = %#v %#v %v", value, params, ok)
+	}
+	for _, path := range []string{"/users//profile", "/users/42/extra/profile", "/users/42?x=1/profile", "/users/42#fragment/profile"} {
+		if value, _, _, ok := table.Match("GET", path); ok || value != nil {
+			t.Fatalf("invalid fast param path %q matched %#v", path, value)
+		}
+	}
+}
