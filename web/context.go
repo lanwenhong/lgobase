@@ -536,7 +536,7 @@ func (c *Context) JSON(status int, value any) error {
 	if err != nil {
 		return err
 	}
-	return c.writeJSONBody(status, body)
+	return c.writeJSONBodyCommitted(status, body)
 }
 
 func (c *Context) writeJSONBody(status int, body []byte) error {
@@ -546,6 +546,10 @@ func (c *Context) writeJSONBody(status int, body []byte) error {
 	if c.Written() {
 		return ErrResponseCommitted
 	}
+	return c.writeJSONBodyCommitted(status, body)
+}
+
+func (c *Context) writeJSONBodyCommitted(status int, body []byte) error {
 	if response, ok := c.Writer.(*responseWriter); ok && response == c.response {
 		c.Header().Set("Content-Type", "application/json; charset=utf-8")
 		response.WriteHeader(status)
