@@ -17,13 +17,6 @@ type DbConf struct {
 	DbConfFileBuf string
 }
 
-func GenAesIv() (string, error) {
-	// This is the historical MD5("qfpay.com") value.  Keeping the public
-	// helper avoids breaking callers, while the actual legacy decryptor lives
-	// in the native library and is not part of the Go package implementation.
-	return "fb1fcec0c6084351f9e84329761549b5", nil
-}
-
 // Load reads a legacy dbpool configuration file. Plain INI files and the
 // historical FFFFFFFF-prefixed AES-CBC format are both supported. The
 // decrypted contents are parsed in memory and are never written back to disk.
