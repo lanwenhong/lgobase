@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	mysqlDriver "github.com/go-sql-driver/mysql"
 )
 
 func TestParseDatabaseConfigDefaultsToMySQL(t *testing.T) {
@@ -31,6 +33,47 @@ func TestParseDatabaseConfigDefaultsToMySQL(t *testing.T) {
 		if !strings.Contains(dsn, part) {
 			t.Fatalf("DSN %q does not contain %q", dsn, part)
 		}
+	}
+}
+
+func TestDatabaseConfigNativePasswords(t *testing.T) {
+	for _, tc := range []struct {
+		name, driver, key, value string
+		want                     bool
+	}{
+		{"legacy INI", "", "", "", true},
+		{"MySQL default", "mysql", "", "", true},
+		{"MariaDB default", "mariadb", "", "", true},
+		{"explicit enabled", "mysql", "allow_native_passwords", "true", true},
+		{"legacy disabled", "", "allow_native_passwords", "false", false},
+		{"MySQL disabled", "mysql", "allowNativePasswords", "false", false},
+		{"MariaDB disabled", "mariadb", "allow_native_passwords", "false", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			values := map[string]string{"host": "127.0.0.1", "port": "3306", "dtbs": "orm_test"}
+			if tc.driver != "" {
+				values["driver"] = tc.driver
+			}
+			if tc.key != "" {
+				values[tc.key] = tc.value
+			}
+			config, err := ParseDatabaseConfig(values)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dsn, err := config.DSN()
+			if err != nil {
+				t.Fatal(err)
+			}
+			parsed, err := mysqlDriver.ParseDSN(dsn)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if config.AllowNativePasswords != tc.want || parsed.AllowNativePasswords != tc.want {
+				t.Fatalf("AllowNativePasswords: config=%t driver=%t, want %t",
+					config.AllowNativePasswords, parsed.AllowNativePasswords, tc.want)
+			}
+		})
 	}
 }
 

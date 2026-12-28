@@ -95,10 +95,9 @@ func ParseDatabaseConfig(values map[string]string) (DatabaseConfig, error) {
 			return DatabaseConfig{}, fmt.Errorf("dbpool: invalid allow_native_passwords %q", value)
 		}
 		config.AllowNativePasswords = allowNativePasswords
-	} else if config.Driver == DriverMariaDB {
-		// MariaDB installations commonly keep users on mysql_native_password.
-		// Keep the legacy dbpool configuration usable with that default while
-		// allowing callers to turn it off explicitly.
+	} else if config.Driver == DriverMySQL || config.Driver == DriverMariaDB {
+		// Legacy DSNs omitted allowNativePasswords, so the MySQL driver
+		// allowed mysql_native_password unless explicitly disabled.
 		config.AllowNativePasswords = true
 	}
 

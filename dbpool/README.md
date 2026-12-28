@@ -67,8 +67,12 @@ PostgreSQL 连接段使用 `driver = postgres` 和 `sslmode`。`driver = pgx` �
 
 MariaDB 连接段使用 `driver = mariadb`。它仍通过 `go-sql-driver/mysql` 建立连接，
 但 dbpool 会把 ORM 方言设置为 `mariadb.Dialect`，因此不会套用 Oracle MySQL 的版本
-判断或 RETURNING、锁和 Upsert 语法。MariaDB 默认允许 `mysql_native_password`，
-也可以设置 `allow_native_passwords = false`。
+判断或 RETURNING、锁和 Upsert 语法。
+
+MySQL 和 MariaDB 默认允许 `mysql_native_password` 认证，未指定 `driver` 的旧 MySQL
+连接段也沿用该默认值，无需修改 `db.ini`。如需禁用，在对应的物理连接段设置
+`allow_native_passwords = false`（也支持 `allowNativePasswords = false`）。
+该选项只控制客户端是否接受这种认证方式，不会更改服务端的认证插件。
 
 `prepare_stmt` 和 `prepare_cache_size` 只影响 `USE_LGOORM`。前者默认关闭，后者为零时
 由 ORM 使用 256 条缓存容量。缓存按 DB/事务独立维护，参数值仍通过占位符绑定。`USE_SQLX`
