@@ -2,9 +2,6 @@ package dbenc
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,8 +25,7 @@ func TestLoadPlainINI(t *testing.T) {
 
 func TestLoadLegacyEncryptedINI(t *testing.T) {
 	filename := filepath.Join(t.TempDir(), "db.ini")
-	content := []byte("[orders]\nhost = 127.0.0.1\nport = 3306\nuser = app\npswd = secret\ndtbs = orders\n")
-	legacy, err := encryptLegacyConfigForTest(content)
+	legacy, err := os.ReadFile(filepath.Join("testdata", "legacy.ini.enc"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,61 +57,3 @@ func TestLoadRejectsMalformedLegacyConfig(t *testing.T) {
 		t.Fatal("DbConfNew returned a config for malformed encrypted data")
 	}
 }
-
-func encryptLegacyConfigForTest(content []byte) ([]byte, error) {
-	iv, err := GenAesIv()
-	if err != nil {
-		return nil, err
-	}
-	ivHex := hex.EncodeToString([]byte(iv[:16]))
-	ivBytes, err := hex.DecodeString(ivHex)
-	if err != nil {
-		return nil, err
-	}
-	key := []byte("0123456789abcdef0123456789abcdef")
-	encryptedKey, err := encryptCBCForTest([]byte(iv), ivBytes, pkcs7ForTest(key, aes.BlockSize))
-	if err != nil {
-		return nil, err
-	}
-	encryptedData, err := encryptCBCForTest(key, ivBytes, pkcs7ForTest(content, aes.BlockSize))
-	if err != nil {
-		return nil, err
-	}
-	keyHex := hex.EncodeToString(encryptedKey)
-	return []byte("FFFFFFFF" + formatHexLength(len(keyHex)) + keyHex + hex.EncodeToString(encryptedData)), nil
-}
-
-func encryptCBCForTest(key, iv, plaintext []byte) ([]byte, error) {
-	block, err := aes.NewCipher(key)
-	if err != nil {
-		return nil, err
-	}
-	if len(plaintext)%block.BlockSize() != 0 {
-		return nil, errInvalidTestPadding
-	}
-	ciphertext := make([]byte, len(plaintext))
-	cipher.NewCBCEncrypter(block, iv).CryptBlocks(ciphertext, plaintext)
-	return ciphertext, nil
-}
-
-func pkcs7ForTest(value []byte, blockSize int) []byte {
-	padding := blockSize - len(value)%blockSize
-	result := make([]byte, len(value)+padding)
-	copy(result, value)
-	for i := len(value); i < len(result); i++ {
-		result[i] = byte(padding)
-	}
-	return result
-}
-
-func formatHexLength(length int) string {
-	return strings.ToUpper(hex.EncodeToString([]byte{
-		byte(length >> 24), byte(length >> 16), byte(length >> 8), byte(length),
-	}))
-}
-
-var errInvalidTestPadding = &testPaddingError{}
-
-type testPaddingError struct{}
-
-func (*testPaddingError) Error() string { return "test plaintext is not block aligned" }
