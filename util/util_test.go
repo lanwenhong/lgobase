@@ -1,6 +1,7 @@
 package util_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -99,51 +100,46 @@ func TestAesCbcWithNoB64(t *testing.T) {
 
 }
 
-func TestTokenDec(t *testing.T) {
-	ctx := context.Background()
-	aes := util.AesCbc{}
-	//token := "CgAAAHSJ7px6VggEx4eVVFGn4p151HI8pONVLuogox9+Fm9q"
-	//token := "CgAAANinWXRZdg6b+kO1c+hCUgP2KxVUWwxxQkR9OR0wpf1h"
-	//token := "CgAAAFKlK/BV/KsMFva5t9dmD2fugmfsoc3yK9wIiqV+CEwX"
-	//token := "CgAAAN+GTvV4QPdOsGRa5NhGx5vDXcwWqpYuc+PNHbkhMYKJ"
-	//token := "CgAAAK725CK5we3ucxp6/DyJUH2nmtbGC9FEsEZaFeoSRadM"
-	token := "CgAAAN-GTvV4QPdOsGRa5NhGx5vDXcwWqpYuc-PNHbkhMYKJ"
+// These historical samples include both standard and URL-safe Base64.
+const legacyFixtureKey = "IypMcRkPXkbeNDRl6Km43boHr98udp7o"
 
-	key := []byte("IypMcRkPXkbeNDRl6Km43boHr98udp7o")
-	//key := []byte("11111111111111111111111111111111")
-	decrypted, err := aes.AESDecryptCBCSb(ctx, token, key)
+var legacyFixtures = []string{
+	"CgAAAHSJ7px6VggEx4eVVFGn4p151HI8pONVLuogox9+Fm9q",
+	"CgAAANinWXRZdg6b+kO1c+hCUgP2KxVUWwxxQkR9OR0wpf1h",
+	"CgAAAFKlK/BV/KsMFva5t9dmD2fugmfsoc3yK9wIiqV+CEwX",
+	"CgAAAN+GTvV4QPdOsGRa5NhGx5vDXcwWqpYuc+PNHbkhMYKJ",
+	"CgAAAK725CK5we3ucxp6/DyJUH2nmtbGC9FEsEZaFeoSRadM",
+	"CgAAAN-GTvV4QPdOsGRa5NhGx5vDXcwWqpYuc-PNHbkhMYKJ",
+}
+
+func decodeLegacyFixture(t *testing.T, text string) []byte {
+	t.Helper()
+	// AESDecryptCBCSb expects standard Base64.
+	if raw, err := base64.RawURLEncoding.DecodeString(text); err == nil {
+		text = base64.StdEncoding.EncodeToString(raw)
+	}
+	var aes util.AesCbc
+	plain, err := aes.AESDecryptCBCSb(context.Background(), text, []byte(legacyFixtureKey))
 	if err != nil {
-		logger.Warn(ctx, "utility test decrypt failed", "err", err)
-		return
+		t.Fatal(err)
 	}
-	logger.Debug(ctx, "utility test decrypted payload", "payload", decrypted)
-	ver := uint8(decrypted[0])
-	logger.Debug(ctx, "utility test token version", "version", ver)
-	idc := uint8(decrypted[1])
-	logger.Debug(ctx, "utility test token IDC", "idc", idc)
-	flag := uint8(decrypted[2])
-	logger.Debug(ctx, "utility test token flag", "flag", flag)
-	//uid := binary.BigEndian.Uint32(decrypted[3:7])
-	uid := binary.LittleEndian.Uint32(decrypted[3:7])
-	logger.Debug(ctx, "utility test token user ID", "user_id", uid)
-	opuid := binary.LittleEndian.Uint16(decrypted[7:9])
-	logger.Debug(ctx, "utility test token operator user ID", "operator_user_id", opuid)
-	expire := binary.LittleEndian.Uint32(decrypted[9:13])
-	logger.Debug(ctx, "utility test token expiration", "expire_at", expire)
-	deadline := binary.LittleEndian.Uint32(decrypted[13:17])
-	logger.Debug(ctx, "utility test token deadline", "deadline", deadline)
-	udid_len := uint8(decrypted[17])
-	logger.Debug(ctx, "utility test device ID length", "length", udid_len)
+	if len(plain) < 18 {
+		t.Fatal("short legacy token")
+	}
+	return plain
+}
 
-	bUlen := len(decrypted[18:])
-	udid := ""
-	if bUlen >= int(udid_len) {
-		udid = string(decrypted[18 : 18+udid_len])
-	} else {
-		udid = string(decrypted[18:])
+func TestTokenDec(t *testing.T) {
+	for i, text := range legacyFixtures {
+		plain := decodeLegacyFixture(t, text)
+		if len(plain) != 32 {
+			t.Fatalf("fixture %d: unexpected body length %d", i, len(plain))
+		}
 	}
-	//udid := string(decrypted[18:])
-	logger.Debug(ctx, "utility test device ID", "device_id", udid)
+	// The URL-safe fixture and its standard Base64 counterpart are identical.
+	if !bytes.Equal(decodeLegacyFixture(t, legacyFixtures[3]), decodeLegacyFixture(t, legacyFixtures[5])) {
+		t.Fatal("legacy fixture encoding mismatch")
+	}
 }
 
 func TestPackToken(t *testing.T) {
@@ -221,10 +217,8 @@ func TestPackToken(t *testing.T) {
 	//rand key
 	gkey, err := aescbc.AESEncryptCBC(ctx, []byte(randStr), randKey, iv)
 	if err != nil {
-		logger.Warn(ctx, "utility test derive key failed", "err", err)
-		return
+		t.Fatal(err)
 	}
-	logger.Debug(ctx, "utility test derived key", "key", gkey)
 
 	k := []byte{}
 	k1 := []byte(gkey)
@@ -239,8 +233,7 @@ func TestPackToken(t *testing.T) {
 	logger.Debug(ctx, "utility test token source length", "length", len(tkSrc))
 	tkBody, err := aescbc.AESEncryptCBCWithNoBase64(ctx, tkSrc, k, iv)
 	if err != nil {
-		logger.Warn(ctx, "utility test encrypt token failed", "err", err)
-		return
+		t.Fatal(err)
 	}
 
 	logger.Debug(ctx, "utility test token body length", "length", len(tkBody))
@@ -286,6 +279,11 @@ func TestPackToken(t *testing.T) {
 	tkEnc = append(tkEnc, tkBody...)
 	logger.Debug(ctx, "utility test encrypted token length", "length", len(tkEnc))
 
-	ciphertextBase64 := base64.StdEncoding.EncodeToString(tkEnc)
-	logger.Debug(ctx, "utility test encoded ciphertext", "ciphertext", ciphertextBase64)
+	plain, err := aescbc.AESDecryptCBCWithNoBase64(ctx, tkEnc[12:], k, iv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(plain, tkSrc) {
+		t.Fatal("token body round trip mismatch")
+	}
 }
