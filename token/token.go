@@ -10,6 +10,9 @@ import (
 
 const (
 	TOKEN_HEADER_MAGIC = uint32(0xEF3F2F30)
+	// TOKEN_VERSION is the current protocol version byte (Token.Ver low 8 bits).
+	// Version 0 is accepted for historical tokens.
+	TOKEN_VERSION = uint8(1)
 )
 
 // Token retains the historical field names and JSON tags.
@@ -71,6 +74,14 @@ func (k *Token) UnpackReplace(ctx context.Context, src string) string {
 var errInvalid = errors.New("token: invalid token")
 var errKey = errors.New("token: key must be 32 bytes")
 
+func validateTokenVersion(version uint32) error {
+	ver := uint8(version)
+	if ver != 0 && ver != TOKEN_VERSION {
+		return errInvalid
+	}
+	return nil
+}
+
 // Pack serializes the existing wire format. Tkey is supplied by the caller.
 func (tk *Token) Pack(ctx context.Context) (string, error) {
 	if len(tk.Tkey) != 32 {
@@ -113,6 +124,9 @@ func (tk *Token) decode(ctx context.Context, text string, legacy bool) error {
 	useOld := legacy || magic != TOKEN_HEADER_MAGIC
 	next := *tk
 	if err := next.nativeUnpack(raw, useOld); err != nil {
+		return err
+	}
+	if err := validateTokenVersion(next.Ver); err != nil {
 		return err
 	}
 	if !legacy {

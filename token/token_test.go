@@ -55,7 +55,6 @@ func TestRoundTrip(t *testing.T) {
 					t.Fatal(err)
 				}
 				want := tk
-				want.Ver = 0
 				want.Magic = TOKEN_HEADER_MAGIC
 				want.Udid = s[:min(21, len(s))]
 				if decoded != want {
@@ -86,6 +85,49 @@ func TestRejectInvalid(t *testing.T) {
 	tk.Tkey = "short"
 	if err := tk.UnPack(ctx, currentSample); err == nil {
 		t.Fatal("short key")
+	}
+}
+
+func TestVersionValidation(t *testing.T) {
+	ctx := context.Background()
+	for _, ver := range []uint8{0, TOKEN_VERSION} {
+		tk := Token{Tkey: sampleKey, Ver: uint32(ver), FlagUC: "u", Uid: 1}
+		wire, err := tk.Pack(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dst := Token{Tkey: sampleKey}
+		if err := dst.UnPack(ctx, wire); err != nil {
+			t.Fatalf("version %d rejected: %v", ver, err)
+		}
+		if uint8(dst.Ver) != ver {
+			t.Fatalf("decoded version = %d, want %d", uint8(dst.Ver), ver)
+		}
+	}
+
+	bad := Token{Tkey: sampleKey, Ver: 2, FlagUC: "u", Uid: 1}
+	wire, err := bad.Pack(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dst := Token{Tkey: sampleKey}
+	if err := dst.UnPack(ctx, wire); err != errInvalid {
+		t.Fatalf("version 2 err = %v, want invalid token", err)
+	}
+	// All-'A' legacy-fallback inputs that previously parsed as garbage with
+	// version 11 must be rejected by the Go-side version check.
+	dst = Token{Tkey: sampleKey}
+	if err := dst.UnPack(ctx, strings.Repeat("A", 70)); err != errInvalid {
+		t.Fatalf("all-A legacy garbage err = %v, want invalid token", err)
+	}
+	if err := validateTokenVersion(0); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateTokenVersion(uint32(TOKEN_VERSION)); err != nil {
+		t.Fatal(err)
+	}
+	if err := validateTokenVersion(2); err == nil {
+		t.Fatal("version 2 accepted")
 	}
 }
 
