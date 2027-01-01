@@ -124,9 +124,7 @@ func (tk *Token) nativeUnpack(raw []byte, legacy bool) error {
 	if rc != 0 || int(fields.udid_len) > len(fields.udid) {
 		return errInvalid
 	}
-	if legacy {
-		tk.Ver = uint32(fields.version)
-	}
+	tk.Ver = uint32(fields.version)
 	tk.Idc = uint8(fields.idc)
 	tk.FlagUC = string(rune(fields.flag))
 	tk.Uid = uint64(fields.uid)
